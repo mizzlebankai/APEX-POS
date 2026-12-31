@@ -230,9 +230,10 @@ specification before implementation.
   tests.
   The M1 security-review gate still requires explicit review before release.
 - **M2 web scope decision:** Start with the web client. The user approved the
-  app-shell/assigned-branch direction, then chose to defer persistence of
-  business data until local-data protection and offline-session policy are
-  decided. Offline business writes remain disabled.
+  app-shell/assigned-branch direction, then chose to keep business data out of
+  browser storage for now. The intended offline-session rule for a future
+  cached workspace is until explicit sign-out, with no timed expiry. Offline
+  business writes remain disabled.
 - **M2 first slice:** Added a production service worker that caches only the
   static app shell and same-origin assets, plus explicit online/offline status.
   When connectivity drops, already-rendered branch data remains in memory for
@@ -242,7 +243,7 @@ specification before implementation.
 - **M2 shell validation:** The production build passes. A browser check confirmed
   the cached shell and its static assets load after network requests are blocked;
   the cache contains no tenant or branch data.
-- **Next:** Decide local cache encryption/key handling and offline-session
-  expiry, then add the assigned-branch IndexedDB snapshot and subsequent
-  idempotent outbox/sync behavior. Checkout remains M3 against the priced
-  catalog and branch stock ledger.
+- **Next:** Keep business data out of browser storage until a protection model
+  is chosen. To retain the offline-first M3 acceptance gate, resume assigned-
+  branch snapshots and idempotent outbox/sync after that decision; otherwise,
+  explicitly revise checkout scope to online-only before implementing it.
