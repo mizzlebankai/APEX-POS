@@ -362,18 +362,128 @@ const { error: unauthorizedRevokeError } = await cashier.client.rpc(
 );
 assert.ok(unauthorizedRevokeError, "Cashiers must not revoke devices.");
 
+const { data: cashierDeviceId, error: cashierDeviceError } =
+  await cashier.client.rpc("register_device", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_device_key: randomUUID(),
+    p_label: "CI cashier device",
+    p_platform: "desktop",
+  });
+assert.ifError(cashierDeviceError);
+assert.ok(cashierDeviceId);
+
+const { error: foreignDeviceError } = await ownerA.client.rpc("adjust_stock", {
+  ...adjustment,
+  p_event_id: randomUUID(),
+  p_device_id: cashierDeviceId,
+  p_device_sequence: 1,
+});
+assert.ok(foreignDeviceError, "A user must not submit through another user's device.");
+
+const deviceAdjustment = {
+  ...adjustment,
+  p_event_id: randomUUID(),
+  p_device_id: deviceId,
+  p_device_sequence: 1,
+  p_quantity_delta: 2,
+  p_reason: "receipt",
+};
+const { data: firstDeviceAdjustment, error: firstDeviceAdjustmentError } =
+  await ownerA.client.rpc("adjust_stock", deviceAdjustment);
+assert.ifError(firstDeviceAdjustmentError);
+assert.equal(firstDeviceAdjustment, deviceAdjustment.p_event_id);
+
+const { data: recordedDeviceMovement, error: recordedDeviceMovementError } =
+  await ownerA.client
+    .from("stock_movements")
+    .select("device_id, device_sequence")
+    .eq("event_id", deviceAdjustment.p_event_id)
+    .single();
+assert.ifError(recordedDeviceMovementError);
+assert.equal(recordedDeviceMovement.device_id, deviceId);
+assert.equal(Number(recordedDeviceMovement.device_sequence), 1);
+
+const { data: retriedDeviceAdjustment, error: retriedDeviceAdjustmentError } =
+  await ownerA.client.rpc("adjust_stock", deviceAdjustment);
+assert.ifError(retriedDeviceAdjustmentError);
+assert.equal(retriedDeviceAdjustment, deviceAdjustment.p_event_id);
+
+const { error: sequenceGapError } = await ownerA.client.rpc("adjust_stock", {
+  ...deviceAdjustment,
+  p_event_id: randomUUID(),
+  p_device_sequence: 3,
+});
+assert.ok(sequenceGapError, "Device events must be accepted in sequence.");
+
+const secondDeviceAdjustment = {
+  ...deviceAdjustment,
+  p_event_id: randomUUID(),
+  p_device_sequence: 2,
+  p_quantity_delta: 1,
+};
+const { data: secondDeviceAdjustmentId, error: secondDeviceAdjustmentError } =
+  await ownerA.client.rpc("adjust_stock", secondDeviceAdjustment);
+assert.ifError(secondDeviceAdjustmentError);
+assert.equal(secondDeviceAdjustmentId, secondDeviceAdjustment.p_event_id);
+
+const { data: lateDeviceRetry, error: lateDeviceRetryError } =
+  await ownerA.client.rpc("adjust_stock", deviceAdjustment);
+assert.ifError(lateDeviceRetryError);
+assert.equal(lateDeviceRetry, deviceAdjustment.p_event_id);
+
+const { data: syncedInventory, error: syncedInventoryError } =
+  await ownerA.client.rpc("get_branch_inventory", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(syncedInventoryError);
+assert.equal(
+  Number(
+    syncedInventory.find((item) => item.product_id === productA).quantity_on_hand,
+  ),
+  13,
+  "Device retries must not apply the same stock event more than once.",
+);
+
+const { error: reusedEventError } = await ownerA.client.rpc("adjust_stock", {
+  ...deviceAdjustment,
+  p_quantity_delta: 3,
+});
+assert.ok(reusedEventError, "An event id must not be reused with a new payload.");
+
 const { error: revokeError } = await ownerA.client.rpc("revoke_device", {
   p_device_id: deviceId,
 });
 assert.ifError(revokeError);
 
+const revokedEventId = randomUUID();
+const { error: revokedDeviceSyncError } = await ownerA.client.rpc(
+  "adjust_stock",
+  {
+    ...deviceAdjustment,
+    p_event_id: revokedEventId,
+    p_device_sequence: 3,
+  },
+);
+assert.ok(revokedDeviceSyncError, "Revoked devices must not submit new events.");
+
 const { data: revokedDevice, error: deviceQueryError } = await ownerA.client
   .from("devices")
-  .select("status")
+  .select("status, last_device_sequence")
   .eq("id", deviceId)
   .single();
 assert.ifError(deviceQueryError);
 assert.equal(revokedDevice.status, "revoked");
+assert.equal(Number(revokedDevice.last_device_sequence), 2);
+
+const { data: rejectedMovement, error: rejectedMovementError } = await ownerA.client
+  .from("stock_movements")
+  .select("event_id")
+  .eq("event_id", revokedEventId)
+  .maybeSingle();
+assert.ifError(rejectedMovementError);
+assert.equal(rejectedMovement, null, "Rejected device events must not be applied.");
 
 const auditEventId = randomUUID();
 const { error: auditInsertError } = await admin

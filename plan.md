@@ -227,10 +227,11 @@ specification before implementation.
   integration tests are complete; GitHub Actions run #19 passed the build,
   local migration application, and isolation tests. The M1 source security
   review found no vulnerabilities in the reviewed authentication, RLS, branch
-  RPC, catalog, pricing, and stock-mutation surfaces. The review did not
-  independently verify the deployed Supabase Auth redirect allowlist or
-  production migration state; confirm those environment settings before
-  release.
+  RPC, catalog, pricing, and stock-mutation surfaces. The linked production
+  project has migrations `20261231000000` through `20261231000002` applied.
+  Auth allows the canonical local origin `http://127.0.0.1:5173`; its Site URL
+  is still `http://localhost:3000`. Set the deployed app origin before
+  production web release.
 - **M2 web scope decision:** Start with the web client. The user approved the
   app-shell/assigned-branch direction, then chose to keep business data out of
   browser storage for now. The intended offline-session rule for a future
@@ -245,7 +246,11 @@ specification before implementation.
 - **M2 shell validation:** The production build passes. A browser check confirmed
   the cached shell and its static assets load after network requests are blocked;
   the cache contains no tenant or branch data.
-- **Next:** Keep business data out of browser storage until a protection model
-  is chosen. To retain the offline-first M3 acceptance gate, resume assigned-
-  branch snapshots and idempotent outbox/sync after that decision; otherwise,
-  explicitly revise checkout scope to online-only before implementing it.
+- **M2 server foundation:** Added an active-device-aware stock adjustment RPC
+  with monotonically increasing per-device sequence numbers, idempotent event
+  retries, and rejection of revoked, out-of-order, or foreign-user device
+  submissions. No business data is persisted in the browser.
+- **Next:** Extend the server sync contract to additional event types and
+  conflict handling. Keep IndexedDB snapshots and the durable client outbox
+  deferred until the local-data protection model is chosen; M3 remains
+  offline-first.
