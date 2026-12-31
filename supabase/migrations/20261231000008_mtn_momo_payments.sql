@@ -394,8 +394,12 @@ begin
         pg_catalog.jsonb_build_object(
           'reference_id', payment.reference_id,
           'sale_id', payment.sale_id,
+          'tenant_id', payment.tenant_id,
+          'branch_id', payment.branch_id,
           'amount', payment.amount::text,
           'currency_code', payment.currency_code,
+          'request_state', payment.request_state,
+          'request_lines', payment.request_lines,
           'created_at', payment.created_at
         )
         order by payment.created_at desc

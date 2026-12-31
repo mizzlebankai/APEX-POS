@@ -32,8 +32,12 @@ type MomoDraft = {
 type PendingMomoPayment = {
   referenceId: string;
   saleId: string;
+  tenantId: string;
+  branchId: string;
   amount: string;
   currencyCode: string;
+  requestState: "created" | "accepted" | "unknown";
+  lines: { product_id: string; quantity: string }[];
 };
 
 function formatAmount(value: number, currencyCode: string) {
@@ -171,16 +175,46 @@ export function SaleCheckout({
             !payment ||
             typeof payment.reference_id !== "string" ||
             typeof payment.sale_id !== "string" ||
+            typeof payment.tenant_id !== "string" ||
+            typeof payment.branch_id !== "string" ||
             typeof payment.amount !== "string" ||
-            payment.currency_code !== "GHS"
+            payment.currency_code !== "GHS" ||
+            !["created", "accepted", "unknown"].includes(
+              payment.request_state,
+            ) ||
+            !Array.isArray(payment.request_lines)
           ) {
             throw new Error("The pending payment response contained invalid data.");
           }
+          const requestLines: unknown[] = payment.request_lines;
+          const lines = requestLines.map((line: unknown) => {
+            if (
+              typeof line !== "object" ||
+              line === null ||
+              Array.isArray(line) ||
+              !("product_id" in line) ||
+              !("quantity" in line) ||
+              typeof line.product_id !== "string" ||
+              !["string", "number"].includes(typeof line.quantity) ||
+              !Number.isFinite(Number(line.quantity)) ||
+              Number(line.quantity) <= 0
+            ) {
+              throw new Error("A pending payment contains an invalid sale line.");
+            }
+            return {
+              product_id: line.product_id,
+              quantity: String(line.quantity),
+            };
+          });
           return {
             referenceId: payment.reference_id,
             saleId: payment.sale_id,
+            tenantId: payment.tenant_id,
+            branchId: payment.branch_id,
             amount: payment.amount,
             currencyCode: payment.currency_code,
+            requestState: payment.request_state,
+            lines,
           };
         });
         if (active) {
@@ -445,8 +479,12 @@ export function SaleCheckout({
         {
           referenceId: data.referenceId,
           saleId: data.saleId,
+          tenantId: request.tenantId,
+          branchId: request.branchId,
           amount: data.amount,
           currencyCode: data.currencyCode,
+          requestState: data.requestState,
+          lines: request.lines,
         },
         ...current.filter(
           (payment) => payment.referenceId !== data.referenceId,
@@ -464,6 +502,85 @@ export function SaleCheckout({
       setSaleError(
         `The request may have reached MTN. Retry the same payment safely to recover its reference. ${
           error instanceof Error ? error.message : "Payment request failed."
+        }`,
+      );
+    } finally {
+      submissionInFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function retryPendingMomoRequest(payment: PendingMomoPayment) {
+    if (submissionInFlight.current) return;
+    setSaleError("");
+    setSaleMessage("");
+    if (!momoPhone.trim()) {
+      setSaleError("Enter the Ghana mobile number that should receive the prompt.");
+      return;
+    }
+    submissionInFlight.current = true;
+    setSubmitting(true);
+    try {
+      const { data, error } = await client.functions.invoke("mtn-momo", {
+        body: {
+          action: "start",
+          saleId: payment.saleId,
+          tenantId: payment.tenantId,
+          branchId: payment.branchId,
+          lines: payment.lines,
+          msisdn: momoPhone,
+        },
+      });
+      if (error) throw new Error(error.message);
+      if (
+        !data ||
+        typeof data !== "object" ||
+        data.saleId !== payment.saleId ||
+        !["PENDING", "SUCCESSFUL", "FAILED"].includes(data.status)
+      ) {
+        throw new Error("The Mobile Money service returned an invalid response.");
+      }
+
+      if (data.status === "PENDING") {
+        if (!["accepted", "created", "unknown"].includes(data.requestState)) {
+          throw new Error("The payment request state was invalid.");
+        }
+        setPendingMomoPayments((current) =>
+          current.map((item) =>
+            item.referenceId === payment.referenceId
+              ? { ...item, requestState: data.requestState }
+              : item,
+          ),
+        );
+        setSaleMessage(
+          data.requestState === "accepted"
+            ? "The MTN prompt was sent. Approve it, then check payment status."
+            : "MTN acknowledgement is uncertain. Check status before retrying.",
+        );
+        return;
+      }
+
+      setPendingMomoPayments((current) =>
+        current.filter((item) => item.referenceId !== payment.referenceId),
+      );
+      setReloadCount((count) => count + 1);
+      if (data.status === "SUCCESSFUL") {
+        setSaleMessage(
+          `Sale ${payment.saleId} completed for ${formatAmount(
+            Number(payment.amount),
+            payment.currencyCode,
+          )}.`,
+        );
+        setCart([]);
+      } else {
+        setSaleError(
+          "MTN rejected the payment request. The stock reservation was released.",
+        );
+      }
+    } catch (error) {
+      setSaleError(
+        `The payment remains pending. Retry with the same reference after checking its status. ${
+          error instanceof Error ? error.message : "Payment retry failed."
         }`,
       );
     } finally {
@@ -710,14 +827,37 @@ export function SaleCheckout({
                     {formatAmount(Number(payment.amount), payment.currencyCode)}
                     {" · "}{payment.saleId.slice(0, 8)}
                   </span>
-                  <button
-                    className="outline-button"
-                    disabled={submitting || !isOnline}
-                    onClick={() => void checkMomoPayment(payment)}
-                    type="button"
-                  >
-                    {submitting ? "Checking…" : "Check status"}
-                  </button>
+                  {payment.requestState === "created" ? (
+                    <>
+                      <input
+                        aria-label="Ghana mobile number for resending pending MTN request"
+                        autoComplete="tel"
+                        className="sale-product-search"
+                        disabled={submitting || !isOnline}
+                        onChange={(event) => setMomoPhone(event.target.value)}
+                        placeholder="024 123 4567"
+                        type="tel"
+                        value={momoPhone}
+                      />
+                      <button
+                        className="outline-button"
+                        disabled={submitting || !isOnline}
+                        onClick={() => void retryPendingMomoRequest(payment)}
+                        type="button"
+                      >
+                        {submitting ? "Resending…" : "Resume request"}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="outline-button"
+                      disabled={submitting || !isOnline}
+                      onClick={() => void checkMomoPayment(payment)}
+                      type="button"
+                    >
+                      {submitting ? "Checking…" : "Check status"}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
