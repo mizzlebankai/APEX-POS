@@ -60,17 +60,25 @@ async function createTenant(client, label) {
 }
 
 async function createBranch(client, tenantId, name, suffix) {
-  const { data, error } = await client
+  const code = `${suffix}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  const { error } = await client
     .from("branches")
     .insert({
       tenant_id: tenantId,
-      code: `${suffix}-${randomUUID().slice(0, 6).toUpperCase()}`,
+      code,
       name,
-    })
-    .select("id")
-    .single();
+    });
   assert.ifError(error);
-  return data.id;
+
+  const { data: branch, error: readError } = await client
+    .from("branches")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("code", code)
+    .single();
+  assert.ifError(readError);
+  assert.ok(branch, "Branch insert succeeded but its owner could not read it.");
+  return branch.id;
 }
 
 async function createProduct(client, tenantId, sku) {
