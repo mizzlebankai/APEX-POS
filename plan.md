@@ -197,12 +197,15 @@ specification before implementation.
 - **Catalog and inventory:** Added tenant-scoped product creation and price
   management, branch inventory from the immutable stock ledger, and audited
   stock adjustments with role checks, idempotency, and a zero-stock floor.
+- **Production schema:** Applied migration `20261231000001` to APEX POS
+  Production; local and remote migration histories match.
 - **Local Auth:** Added `http://127.0.0.1:5173` to the Supabase Auth redirect
   allowlist for local magic-link sign-in; the project Site URL was not changed.
-- **Validation:** The frontend build passes, and GitHub Actions runs 5, 6, and
-  7 passed the migration plus tenant-isolation, branch-scope,
-  device-revocation, and append-only audit checks on an ephemeral Supabase
-  stack. Docker/Postgres are not required on the developer machine for these
+- **Validation:** The frontend build passes, and GitHub Actions runs #5 through
+  #11 passed on ephemeral Supabase stacks, including the catalog
+  migration, tenant/branch isolation, price permissions, stock adjustment
+  idempotency, zero-stock floor, device revocation, and append-only audit
+  checks. Docker/Postgres are not required on the developer machine for these
   checks.
 - **Next:** Build checkout against the priced catalog and branch stock ledger,
   committing each sale, payment allocation, stock movement, and audit event
