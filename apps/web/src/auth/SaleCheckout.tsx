@@ -21,6 +21,21 @@ type SaleRequest = {
   payments: { method: "cash"; amount: string }[];
 };
 
+type MomoDraft = {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  lines: { product_id: string; quantity: string }[];
+  msisdn: string;
+};
+
+type PendingMomoPayment = {
+  referenceId: string;
+  saleId: string;
+  amount: string;
+  currencyCode: string;
+};
+
 function formatAmount(value: number, currencyCode: string) {
   return `${currencyCode} ${new Intl.NumberFormat(undefined, {
     minimumFractionDigits: 2,
@@ -54,6 +69,18 @@ export function SaleCheckout({
   const [loadError, setLoadError] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
   const [pendingSale, setPendingSale] = useState<SaleRequest | null>(null);
+  const [momoDraft, setMomoDraft] = useState<MomoDraft | null>(null);
+  const [momoPhone, setMomoPhone] = useState("");
+  const [pendingMomoPayments, setPendingMomoPayments] = useState<
+    PendingMomoPayment[]
+  >([]);
+  const [pendingMomoState, setPendingMomoState] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [pendingMomoError, setPendingMomoError] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"cash" | "mobile_money">(
+    "cash",
+  );
   const [submitting, setSubmitting] = useState(false);
   const [saleError, setSaleError] = useState("");
   const [saleMessage, setSaleMessage] = useState("");
@@ -120,6 +147,64 @@ export function SaleCheckout({
     };
   }, [branchId, client, isOnline, reloadCount, tenantId]);
 
+  useEffect(() => {
+    let active = true;
+    setPendingMomoState("loading");
+    setPendingMomoError("");
+
+    async function loadPendingPayments() {
+      if (!navigator.onLine) {
+        if (active) setPendingMomoState("error");
+        return;
+      }
+      try {
+        const { data, error } = await client.rpc("list_pending_momo_payments", {
+          p_tenant_id: tenantId,
+          p_branch_id: branchId,
+        });
+        if (error) throw new Error(error.message);
+        if (!Array.isArray(data)) {
+          throw new Error("The pending payment response was invalid.");
+        }
+        const payments = data.map((payment) => {
+          if (
+            !payment ||
+            typeof payment.reference_id !== "string" ||
+            typeof payment.sale_id !== "string" ||
+            typeof payment.amount !== "string" ||
+            payment.currency_code !== "GHS"
+          ) {
+            throw new Error("The pending payment response contained invalid data.");
+          }
+          return {
+            referenceId: payment.reference_id,
+            saleId: payment.sale_id,
+            amount: payment.amount,
+            currencyCode: payment.currency_code,
+          };
+        });
+        if (active) {
+          setPendingMomoPayments(payments);
+          setPendingMomoState("ready");
+        }
+      } catch (error) {
+        if (active) {
+          setPendingMomoError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load pending Mobile Money payments.",
+          );
+          setPendingMomoState("error");
+        }
+      }
+    }
+
+    void loadPendingPayments();
+    return () => {
+      active = false;
+    };
+  }, [branchId, client, isOnline, reloadCount, tenantId]);
+
   const filteredInventory = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return inventory
@@ -134,11 +219,16 @@ export function SaleCheckout({
   }, [inventory, search]);
 
   const total = cart.reduce((sum, line) => sum + lineTotal(line), 0);
-  const cartLocked = submitting || pendingSale !== null;
+  const cartLocked =
+    submitting ||
+    pendingSale !== null ||
+    momoDraft !== null;
   const canSubmit =
     canCheckout &&
     isOnline &&
     loadState === "ready" &&
+    (paymentMethod === "cash" ||
+      (pendingMomoState === "ready" && pendingMomoPayments.length === 0)) &&
     cart.length > 0 &&
     !submitting;
 
@@ -192,6 +282,11 @@ export function SaleCheckout({
     }
     if (cart.length === 0) {
       setSaleError("Add at least one product to the sale.");
+      return;
+    }
+
+    if (paymentMethod === "mobile_money") {
+      await startMomoPayment();
       return;
     }
 
@@ -255,12 +350,187 @@ export function SaleCheckout({
     }
   }
 
+  async function startMomoPayment() {
+    if (submissionInFlight.current) return;
+    setSaleError("");
+    setSaleMessage("");
+    if (currencyCode !== "GHS") {
+      setSaleError("MTN Ghana Mobile Money is available only for GHS sales.");
+      return;
+    }
+    if (pendingMomoState !== "ready" || pendingMomoPayments.length > 0) {
+      setSaleError("Check or resolve the pending MTN payment before starting another.");
+      return;
+    }
+    if (!momoPhone.trim()) {
+      setSaleError("Enter the Ghana mobile number that should receive the prompt.");
+      return;
+    }
+    if (!navigator.onLine || loadState !== "ready") {
+      setSaleError("Reconnect and refresh inventory before requesting payment.");
+      return;
+    }
+    if (cart.length === 0) {
+      setSaleError("Add at least one product to the sale.");
+      return;
+    }
+
+    const request =
+      momoDraft ??
+      ({
+        id: crypto.randomUUID(),
+        tenantId,
+        branchId,
+        lines: cart.map((line) => ({
+          product_id: line.product_id,
+          quantity: line.quantity.toFixed(3),
+        })),
+        msisdn: momoPhone,
+      } satisfies MomoDraft);
+    submissionInFlight.current = true;
+    setMomoDraft(request);
+    setSubmitting(true);
+    try {
+      const { data, error } = await client.functions.invoke("mtn-momo", {
+        body: {
+          action: "start",
+          saleId: request.id,
+          tenantId: request.tenantId,
+          branchId: request.branchId,
+          lines: request.lines,
+          msisdn: request.msisdn,
+        },
+      });
+      if (error) throw new Error(error.message);
+      if (
+        !data ||
+        typeof data !== "object" ||
+        data.saleId !== request.id ||
+        !["PENDING", "SUCCESSFUL", "FAILED"].includes(data.status)
+      ) {
+        throw new Error("The Mobile Money service returned an invalid response.");
+      }
+
+      if (data.status === "SUCCESSFUL") {
+        setMomoDraft(null);
+        setSaleMessage(
+          `Sale ${data.saleId} completed for ${formatAmount(
+            Number(data.amount ?? total),
+            data.currencyCode === "GHS" ? data.currencyCode : currencyCode,
+          )}.`,
+        );
+        setCart([]);
+        setReloadCount((count) => count + 1);
+        return;
+      }
+      if (data.status === "FAILED") {
+        setMomoDraft(null);
+        setSaleError(
+          "MTN did not complete the payment. The stock reservation was released; you can try again.",
+        );
+        return;
+      }
+      if (
+        typeof data.referenceId !== "string" ||
+        typeof data.amount !== "string" ||
+        data.currencyCode !== "GHS" ||
+        !["accepted", "created", "unknown"].includes(data.requestState) ||
+        !Number.isFinite(Number(data.amount)) ||
+        Number(data.amount) <= 0
+      ) {
+        throw new Error("The pending Mobile Money response was incomplete.");
+      }
+      setMomoDraft(null);
+      setPendingMomoPayments((current) => [
+        {
+          referenceId: data.referenceId,
+          saleId: data.saleId,
+          amount: data.amount,
+          currencyCode: data.currencyCode,
+        },
+        ...current.filter(
+          (payment) => payment.referenceId !== data.referenceId,
+        ),
+      ]);
+      setSaleMessage(
+        data.requestState === "accepted"
+          ? `Approve the ${formatAmount(
+              Number(data.amount),
+              data.currencyCode,
+            )} MTN prompt on the phone, then check payment status.`
+          : "MTN request acknowledgement is uncertain. Check its status before starting any new payment.",
+      );
+    } catch (error) {
+      setSaleError(
+        `The request may have reached MTN. Retry the same payment safely to recover its reference. ${
+          error instanceof Error ? error.message : "Payment request failed."
+        }`,
+      );
+    } finally {
+      submissionInFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function checkMomoPayment(payment: PendingMomoPayment) {
+    if (submissionInFlight.current) return;
+    setSaleError("");
+    setSaleMessage("");
+    submissionInFlight.current = true;
+    setSubmitting(true);
+    try {
+      const { data, error } = await client.functions.invoke("mtn-momo", {
+        body: { action: "status", referenceId: payment.referenceId },
+      });
+      if (error) throw new Error(error.message);
+      if (
+        !data ||
+        typeof data !== "object" ||
+        data.saleId !== payment.saleId ||
+        !["PENDING", "SUCCESSFUL", "FAILED"].includes(data.status)
+      ) {
+        throw new Error("The payment status response was invalid.");
+      }
+      if (data.status === "PENDING") {
+        setSaleMessage("MTN still reports this payment as pending.");
+        return;
+      }
+
+      setPendingMomoPayments((current) =>
+        current.filter((item) => item.referenceId !== payment.referenceId),
+      );
+      setReloadCount((count) => count + 1);
+      if (data.status === "SUCCESSFUL") {
+        setSaleMessage(
+          `Sale ${payment.saleId} completed for ${formatAmount(
+            Number(payment.amount),
+            payment.currencyCode,
+          )}.`,
+        );
+        setCart([]);
+      } else {
+        setSaleError(
+          "MTN declined the payment. The stock reservation was released; you can start a new sale.",
+        );
+      }
+    } catch (error) {
+      setSaleError(
+        `Payment status could not be confirmed. The sale remains pending. ${
+          error instanceof Error ? error.message : "Status check failed."
+        }`,
+      );
+    } finally {
+      submissionInFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
   return (
     <section className="sale-checkout" aria-label="Point of sale checkout">
       <div className="sale-checkout-heading">
         <div>
           <div className="auth-kicker">MILESTONE M3 · CHECKOUT</div>
-          <h2>New cash sale</h2>
+          <h2>New {paymentMethod === "cash" ? "cash" : "Mobile Money"} sale</h2>
           <p>Prices and stock are rechecked in the server transaction.</p>
         </div>
         <button
@@ -285,6 +555,17 @@ export function SaleCheckout({
       )}
       {saleError && <p className="auth-error" role="alert">{saleError}</p>}
       {saleMessage && <p className="auth-message" role="status">{saleMessage}</p>}
+      {pendingMomoState === "loading" && (
+        <p className="auth-loading" role="status">
+          Checking for pending Mobile Money payments…
+        </p>
+      )}
+      {pendingMomoState === "error" && (
+        <p className="auth-error" role="alert">
+          {pendingMomoError || "Pending Mobile Money status is unavailable."}
+          {" "}Refresh to safely resume checkout.
+        </p>
+      )}
 
       <div className="sale-checkout-grid">
         <div className="sale-product-panel">
@@ -376,24 +657,104 @@ export function SaleCheckout({
             </div>
           )}
           <div className="sale-total-row">
-            <span>Total · cash</span>
+            <span>Total · {paymentMethod === "cash" ? "cash" : "MTN Ghana MoMo"}</span>
             <strong>{formatAmount(total, currencyCode)}</strong>
           </div>
+          <label className="workspace-field-label" htmlFor="sale-payment-method">
+            PAYMENT METHOD
+          </label>
+          <select
+            className="workspace-switch-select"
+            disabled={cartLocked || pendingMomoState !== "ready"}
+            id="sale-payment-method"
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "cash" || value === "mobile_money") {
+                setPaymentMethod(value);
+              }
+            }}
+            value={paymentMethod}
+          >
+            <option value="cash">Cash</option>
+            <option disabled={currencyCode !== "GHS"} value="mobile_money">
+              MTN Ghana Mobile Money
+            </option>
+          </select>
+          {paymentMethod === "mobile_money" && (
+            <>
+              <label className="workspace-field-label" htmlFor="momo-phone">
+                GHANA MOBILE NUMBER
+              </label>
+              <input
+                autoComplete="tel"
+                className="sale-product-search"
+                disabled={cartLocked}
+                id="momo-phone"
+                onChange={(event) => setMomoPhone(event.target.value)}
+                placeholder="024 123 4567"
+                type="tel"
+                value={momoPhone}
+              />
+              <p className="sale-checkout-note">
+                A payment prompt will be sent to this number. The sale completes
+                only after MTN confirms the exact amount.
+              </p>
+            </>
+          )}
+          {pendingMomoPayments.length > 0 && (
+            <div className="sale-pending-payments" aria-live="polite">
+              <h4>Pending MTN payments</h4>
+              {pendingMomoPayments.map((payment) => (
+                <div key={payment.referenceId}>
+                  <span>
+                    {formatAmount(Number(payment.amount), payment.currencyCode)}
+                    {" · "}{payment.saleId.slice(0, 8)}
+                  </span>
+                  <button
+                    className="outline-button"
+                    disabled={submitting || !isOnline}
+                    onClick={() => void checkMomoPayment(payment)}
+                    type="button"
+                  >
+                    {submitting ? "Checking…" : "Check status"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {paymentMethod === "mobile_money" &&
+            pendingMomoPayments.length > 0 && (
+              <p className="sale-checkout-note" role="status">
+                Resolve the pending MTN payment before requesting another.
+                Cash sales remain available against the reserved stock balance.
+              </p>
+            )}
           <button
             className="auth-button sale-complete-button"
             disabled={!canSubmit}
-            onClick={() => void completeSale()}
+            onClick={() =>
+              void (paymentMethod === "cash"
+                ? completeSale()
+                : startMomoPayment())
+            }
             type="button"
           >
             {submitting
-              ? "Completing sale…"
+              ? paymentMethod === "cash"
+                ? "Completing sale…"
+                : "Requesting MTN payment…"
               : pendingSale
                 ? "Retry same sale"
-                : "Complete cash sale"}
+                : momoDraft
+                  ? "Retry same payment"
+                  : paymentMethod === "cash"
+                    ? "Complete cash sale"
+                    : "Request MTN payment"}
           </button>
           <p className="sale-checkout-note">
-            Cash only in this first slice. Mobile Money verification, split
-            payments, discounts, and offline sale sync are not enabled yet.
+            Cash and verified MTN Ghana Mobile Money are available online.
+            Split payments, discounts, receipts, and offline sale sync are not
+            enabled yet.
           </p>
         </div>
       </div>

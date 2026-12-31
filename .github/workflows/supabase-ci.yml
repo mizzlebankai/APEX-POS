@@ -31,6 +31,17 @@ jobs:
       - name: Test encrypted sync vault
         run: npm run test:sync
 
+      - name: Test MTN MoMo payment client
+        run: npm run test:payments
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Check MTN MoMo Edge Function
+        run: deno check supabase/functions/mtn-momo/index.ts
+
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v1
         with:

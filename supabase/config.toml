@@ -24,3 +24,6 @@ enabled = true
 double_confirm_changes = true
 enable_confirmations = false
 secure_password_change = true
+
+[functions.mtn-momo]
+verify_jwt = true

@@ -360,6 +360,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .sale-total-row strong { color: #21364d; font-size: 14px; }
 .sale-complete-button { width: 100%; }
 .sale-checkout-note { margin-top: 9px; }
+.sale-pending-payments { display: grid; gap: 8px; margin: 12px 0; padding: 11px; border: 1px solid #f2dba8; border-radius: 12px; background: #fffaf0; }
+.sale-pending-payments h4 { margin: 0; color: #725316; font-size: 10px; }
+.sale-pending-payments > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #5d6470; font-size: 10px; }
 .branch-catalog-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .branch-catalog-heading .auth-kicker { margin-bottom: 5px; text-align: left; }
 .branch-catalog-heading h2 { margin: 0; color: #263d55; font-size: 16px; }

@@ -352,7 +352,7 @@ export function WorkspaceDashboard({
                       : "Encrypted branch snapshot; eligible stock changes queue for sync."
                     : section === "Point of sale"
                       ? isOnline
-                        ? "Build and complete branch-scoped cash sales."
+                        ? "Complete branch-scoped cash and verified MTN Ghana MoMo sales."
                         : "Cash checkout requires a live stock check in this first slice."
                     : isOnline
                       ? "Review queued stock adjustments, retries, and conflicts."

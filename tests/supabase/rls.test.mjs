@@ -858,6 +858,213 @@ const { data: cashierSale, error: cashierSaleError } = await cashier.client.rpc(
 assert.ifError(cashierSaleError);
 assert.ok(cashierSale, "An assigned cashier must be able to complete a sale.");
 
+const momoSaleId = randomUUID();
+const momoPrepareArguments = {
+  p_sale_id: momoSaleId,
+  p_tenant_id: tenantA,
+  p_branch_id: branchA1,
+  p_lines: [{ product_id: productA, quantity: "2.000" }],
+};
+const { error: momoPrecisionError } = await ownerA.client.rpc(
+  "prepare_momo_payment",
+  {
+    ...momoPrepareArguments,
+    p_sale_id: randomUUID(),
+    p_lines: [{ product_id: productA, quantity: "1.001" }],
+  },
+);
+assert.ok(
+  momoPrecisionError,
+  "MTN payments must reject totals with more than two decimal places.",
+);
+const { data: momoPayment, error: momoPrepareError } =
+  await ownerA.client.rpc("prepare_momo_payment", momoPrepareArguments);
+assert.ifError(momoPrepareError);
+assert.equal(momoPayment.created, true);
+assert.equal(momoPayment.sale_id, momoSaleId);
+assert.equal(momoPayment.amount, "5.00");
+assert.equal(momoPayment.currency_code, "GHS");
+assert.equal(momoPayment.status, "pending");
+
+const { data: pendingMomoList, error: pendingMomoListError } =
+  await ownerA.client.rpc("list_pending_momo_payments", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(pendingMomoListError);
+assert.ok(
+  pendingMomoList.some((payment) => payment.reference_id === momoPayment.reference_id),
+  "A user must be able to recover their pending payment after a reload.",
+);
+
+const { data: retriedMomoPayment, error: retryMomoError } =
+  await ownerA.client.rpc("prepare_momo_payment", momoPrepareArguments);
+assert.ifError(retryMomoError);
+assert.equal(retriedMomoPayment.created, false);
+assert.equal(
+  retriedMomoPayment.reference_id,
+  momoPayment.reference_id,
+  "Retrying payment initiation must preserve its provider reference.",
+);
+
+const { data: momoInventoryReserved, error: momoReserveReadError } =
+  await ownerA.client.rpc("get_branch_inventory", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(momoReserveReadError);
+assert.equal(
+  Number(
+    momoInventoryReserved.find((item) => item.product_id === productA)
+      .quantity_on_hand,
+  ),
+  8,
+  "A pending Mobile Money payment must reserve stock.",
+);
+
+const { error: directMomoReadError } = await ownerA.client
+  .from("momo_payments")
+  .select("reference_id")
+  .eq("reference_id", momoPayment.reference_id);
+assert.ok(directMomoReadError, "Payment attempts must not be directly readable.");
+
+const { error: foreignMomoReadError } = await ownerB.client.rpc(
+  "get_momo_payment",
+  { p_reference_id: momoPayment.reference_id },
+);
+assert.ok(foreignMomoReadError, "A different tenant must not read a payment.");
+
+const { error: userSettlementError } = await ownerA.client.rpc(
+  "settle_momo_payment",
+  {
+    p_reference_id: momoPayment.reference_id,
+    p_provider_status: "SUCCESSFUL",
+    p_provider_amount: "5.00",
+    p_provider_currency: "GHS",
+    p_provider_external_id: momoSaleId,
+  },
+);
+assert.ok(
+  userSettlementError,
+  "Authenticated users must not mark provider payments successful.",
+);
+
+const { error: mismatchedMomoSettlementError } = await admin.rpc(
+  "settle_momo_payment",
+  {
+    p_reference_id: momoPayment.reference_id,
+    p_provider_status: "SUCCESSFUL",
+    p_provider_amount: "50.00",
+    p_provider_currency: "GHS",
+    p_provider_external_id: momoSaleId,
+  },
+);
+assert.ok(
+  mismatchedMomoSettlementError,
+  "Settlement must reject an amount that differs from the provider record.",
+);
+
+const { error: recordMomoRequestError } = await admin.rpc(
+  "record_momo_request_state",
+  {
+    p_reference_id: momoPayment.reference_id,
+    p_request_state: "accepted",
+  },
+);
+assert.ifError(recordMomoRequestError);
+
+const momoSettlementArguments = {
+  p_reference_id: momoPayment.reference_id,
+  p_provider_status: "SUCCESSFUL",
+  p_provider_amount: "5.00",
+  p_provider_currency: "GHS",
+  p_provider_external_id: momoSaleId,
+};
+const { data: completedMomoPayment, error: completeMomoError } =
+  await admin.rpc("settle_momo_payment", momoSettlementArguments);
+assert.ifError(completeMomoError);
+assert.deepEqual(completedMomoPayment, {
+  sale_id: momoSaleId,
+  status: "successful",
+});
+const { data: retriedMomoSettlement, error: retryMomoSettlementError } =
+  await admin.rpc("settle_momo_payment", momoSettlementArguments);
+assert.ifError(retryMomoSettlementError);
+assert.deepEqual(
+  retriedMomoSettlement,
+  completedMomoPayment,
+  "Repeated provider confirmations must not duplicate a sale.",
+);
+
+const { data: momoSalePayment, error: momoSalePaymentError } = await ownerA.client
+  .from("sale_payments")
+  .select("method, amount, verification_status")
+  .eq("sale_id", momoSaleId)
+  .single();
+assert.ifError(momoSalePaymentError);
+assert.equal(momoSalePayment.method, "mobile_money");
+assert.equal(Number(momoSalePayment.amount), 5);
+assert.equal(momoSalePayment.verification_status, "verified");
+
+const { data: momoInventoryAfterSale, error: momoInventoryAfterSaleError } =
+  await ownerA.client.rpc("get_branch_inventory", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(momoInventoryAfterSaleError);
+assert.equal(
+  Number(
+    momoInventoryAfterSale.find((item) => item.product_id === productA)
+      .quantity_on_hand,
+  ),
+  8,
+  "Settling a reserved sale must consume the reserved stock exactly once.",
+);
+
+const failedMomoSaleId = randomUUID();
+const { data: failedMomoPayment, error: failedMomoPrepareError } =
+  await ownerA.client.rpc("prepare_momo_payment", {
+    ...momoPrepareArguments,
+    p_sale_id: failedMomoSaleId,
+    p_lines: [{ product_id: productA, quantity: "1.000" }],
+  });
+assert.ifError(failedMomoPrepareError);
+const { data: failedMomoSettlement, error: failedMomoSettlementError } =
+  await admin.rpc("settle_momo_payment", {
+    p_reference_id: failedMomoPayment.reference_id,
+    p_provider_status: "FAILED",
+    p_provider_amount: "2.50",
+    p_provider_currency: "GHS",
+    p_provider_external_id: failedMomoSaleId,
+  });
+assert.ifError(failedMomoSettlementError);
+assert.deepEqual(failedMomoSettlement, {
+  sale_id: failedMomoSaleId,
+  status: "failed",
+});
+const { data: failedMomoSale, error: failedMomoSaleReadError } =
+  await ownerA.client
+    .from("sales")
+    .select("id")
+    .eq("id", failedMomoSaleId)
+    .maybeSingle();
+assert.ifError(failedMomoSaleReadError);
+assert.equal(failedMomoSale, null, "Failed payments must not create sales.");
+const { data: momoInventoryAfterFailure, error: momoFailureStockError } =
+  await ownerA.client.rpc("get_branch_inventory", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(momoFailureStockError);
+assert.equal(
+  Number(
+    momoInventoryAfterFailure.find((item) => item.product_id === productA)
+      .quantity_on_hand,
+  ),
+  8,
+  "A failed payment must release its stock reservation.",
+);
+
 const { error: foreignSaleError } = await ownerB.client.rpc("complete_sale", {
   ...saleArguments,
   p_sale_id: randomUUID(),

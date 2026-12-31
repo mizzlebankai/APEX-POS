@@ -317,21 +317,36 @@ specification before implementation.
   and the remote migration ledger, recovery table, and RPC are verified.
 - **M2 remaining acceptance gate:** A deterministic test simulates an app
   restart with a 72-hour-aged encrypted queue and proves that it remains
-  syncable. A real 72-hour offline/app-kill drill on the target browser/device
-  is still required before declaring M2 accepted. GitHub Actions run 26 passed
-  the workspace build, sync tests, ephemeral migration reset, and Supabase RLS
-  integration tests; local Docker/Podman is not required.
-- **M3 first slice:** Added a branch-scoped cash checkout UI and an atomic
-  `complete_sale` RPC. The server prices active catalog items, validates cash
-  allocations, locks stock by product, writes immutable sale/payment snapshots
-  and negative stock movements, audits completion, and supports same-payload
-  idempotent retries. The web checkout remains online-only; offline sale sync,
-  split/non-cash payments, discounts, and receipt handling are not implemented.
-  GitHub Actions run 26 passed the migration and RLS coverage. Migration
-  `20261231000007` is applied to APEX POS Production; the remote migration
-  ledger matches through version 7, and a read-only check confirmed the sales
-  tables, `complete_sale` RPC, and sales RLS are present.
-- **Next:** Complete the real 72-hour offline/app-kill drill before marking M2
-  accepted or starting M3 offline sale sync. Continue M3 with receipts,
-  payment verification/split allocations after selecting the first Mobile
-  Money provider, and then durable offline sales.
+  syncable. The user is conducting the real 72-hour offline/app-kill drill on
+  the target browser/device; M2 remains pending the drill result. GitHub Actions
+  run 26 passed the workspace build, sync tests, ephemeral migration reset, and
+  Supabase RLS integration tests; local Docker/Podman is not required.
+- **M3 first slice:** Added a branch-scoped online checkout UI and an atomic
+  `complete_sale` RPC for cash. The server prices active catalog items,
+  validates cash allocations, locks stock by product, writes immutable
+  sale/payment snapshots and negative stock movements, audits completion, and
+  supports same-payload idempotent retries. Offline sale sync, split payments,
+  discounts, and receipt handling remain unimplemented. GitHub Actions run 26
+  passed the migration and RLS coverage. Migration `20261231000007` is applied
+  to APEX POS Production; the remote migration ledger matches through version
+  7, and a read-only check confirmed the sales tables, `complete_sale` RPC, and
+  sales RLS are present.
+- **M3 MTN Ghana implementation:** The user selected MTN Ghana as the first
+  Mobile Money provider. Added a sandbox-first MTN Collections transport
+  client and authenticated Supabase Edge Function. Migration
+  `20261231000008_mtn_momo_payments.sql` adds durable pending attempts, ordered
+  stock reservations, retry-safe references, GHS/amount validation, and
+  service-role-only settlement. Provider status is checked server-side before
+  a verified Mobile Money payment and sale are written atomically; a confirmed
+  failure releases reserved stock. The checkout now supports cash and MTN
+  prompts and can recover pending references after a reload. The payer number
+  is not persisted. Mocked payment tests and the web build pass. The migration
+  and Edge Function are not yet deployed, and no MTN credentials or live
+  provider requests have been used; GitHub Actions still needs to validate the
+  migration and RLS coverage.
+- **Next:** Run the updated migration/RLS suite through GitHub Actions. After it
+  passes, separately confirm before applying migration 8 to production; then
+  configure MTN sandbox secrets, deploy the Edge Function, and validate with a
+  sandbox merchant account. The user is conducting the real 72-hour drill;
+  M2 remains pending that result. Receipts, split allocations, and durable
+  offline sales remain separate M3 work.
