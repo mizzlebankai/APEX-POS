@@ -126,6 +126,18 @@ const { error: branchMemberError } = await admin.from("branch_memberships").inse
 });
 assert.ifError(branchMemberError);
 
+const { error: unauthorizedBranchCreateError } = await cashier.client
+  .from("branches")
+  .insert({
+    tenant_id: tenantA,
+    code: `NO-${randomUUID().slice(0, 8).toUpperCase()}`,
+    name: "Unauthorized branch",
+  });
+assert.ok(
+  unauthorizedBranchCreateError,
+  "Cashiers must not create tenant branches.",
+);
+
 const movementRows = [
   { tenant_id: tenantA, branch_id: branchA1, product_id: productA, quantity_delta: 5, reason: "ci_fixture" },
   { tenant_id: tenantA, branch_id: branchA2, product_id: productA, quantity_delta: 7, reason: "ci_fixture" },

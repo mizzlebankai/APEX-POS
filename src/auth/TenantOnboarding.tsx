@@ -7,6 +7,16 @@ type TenantSummary = {
   currency_code: string;
   timezone: string;
   role: string;
+  branches: BranchSummary[];
+};
+
+type BranchSummary = {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  timezone: string | null;
+  is_active: boolean;
 };
 
 function createSlug(value: string) {
@@ -42,6 +52,11 @@ export function TenantOnboarding({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const [createdMessage, setCreatedMessage] = useState("");
+  const [creatingBranchFor, setCreatingBranchFor] = useState<string | null>(null);
+  const [branchErrors, setBranchErrors] = useState<Record<string, string>>({});
+  const [branchMessages, setBranchMessages] = useState<Record<string, string>>(
+    {},
+  );
 
   useEffect(() => {
     let active = true;
@@ -79,18 +94,35 @@ export function TenantOnboarding({
           throw new Error(tenantError.message);
         }
 
+        const { data: branchRows, error: branchError } = await client
+          .from("branches")
+          .select("id, tenant_id, code, name, timezone, is_active")
+          .in("tenant_id", tenantIds);
+
+        if (branchError) {
+          throw new Error(branchError.message);
+        }
+
         const roleByTenant = new Map(
           membershipRows.map((membership) => [
             membership.tenant_id,
             membership.role,
           ]),
         );
+        const branchesByTenant = new Map<string, BranchSummary[]>();
+
+        for (const branch of branchRows ?? []) {
+          const branches = branchesByTenant.get(branch.tenant_id) ?? [];
+          branches.push(branch);
+          branchesByTenant.set(branch.tenant_id, branches);
+        }
 
         if (active) {
           setTenants(
             (tenantRows ?? []).map((tenant) => ({
               ...tenant,
               role: roleByTenant.get(tenant.id) ?? "member",
+              branches: branchesByTenant.get(tenant.id) ?? [],
             })),
           );
           setLoadedForUser(userId);
@@ -164,6 +196,7 @@ export function TenantOnboarding({
           currency_code: currency,
           timezone: businessTimezone,
           role: "owner",
+          branches: [],
         },
       ]);
       setLoadedForUser(userId);
@@ -179,6 +212,80 @@ export function TenantOnboarding({
       );
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function createBranch(
+    event: FormEvent<HTMLFormElement>,
+    tenant: TenantSummary,
+  ) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const code = String(formData.get("branch-code") ?? "").trim().toUpperCase();
+    const name = String(formData.get("branch-name") ?? "").trim();
+    const branchTimezone =
+      String(formData.get("branch-timezone") ?? "").trim() || tenant.timezone;
+
+    setBranchErrors((current) => ({ ...current, [tenant.id]: "" }));
+    setBranchMessages((current) => ({ ...current, [tenant.id]: "" }));
+
+    if (!/^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(code)) {
+      setBranchErrors((current) => ({
+        ...current,
+        [tenant.id]: "Use up to 20 uppercase letters, numbers, hyphens, or underscores.",
+      }));
+      return;
+    }
+    if (!name || name.length > 120) {
+      setBranchErrors((current) => ({
+        ...current,
+        [tenant.id]: "Enter a branch name between 1 and 120 characters.",
+      }));
+      return;
+    }
+
+    setCreatingBranchFor(tenant.id);
+    try {
+      const { data, error } = await client
+        .from("branches")
+        .insert({
+          tenant_id: tenant.id,
+          code,
+          name,
+          timezone: branchTimezone,
+        })
+        .select("id, tenant_id, code, name, timezone, is_active")
+        .single();
+
+      if (error) {
+        throw new Error(error.message);
+      }
+      if (!data?.id) {
+        throw new Error("Branch creation returned an invalid result.");
+      }
+
+      const createdBranch: BranchSummary = data;
+      setTenants((current) =>
+        current.map((business) =>
+          business.id === tenant.id
+            ? { ...business, branches: [...business.branches, createdBranch] }
+            : business,
+        ),
+      );
+      setBranchMessages((current) => ({
+        ...current,
+        [tenant.id]: "Branch created. It is now available to this business.",
+      }));
+    } catch (error) {
+      setBranchErrors((current) => ({
+        ...current,
+        [tenant.id]:
+          error instanceof Error
+            ? error.message
+            : "Unable to create the branch. Check your connection and try again.",
+      }));
+    } finally {
+      setCreatingBranchFor(null);
     }
   }
 
@@ -222,6 +329,85 @@ export function TenantOnboarding({
                 <span>
                   {tenant.role} · {tenant.currency_code} · {tenant.timezone}
                 </span>
+                {branchMessages[tenant.id] && (
+                  <p className="auth-message" role="status">
+                    {branchMessages[tenant.id]}
+                  </p>
+                )}
+                {tenant.branches.length > 0 ? (
+                  <ul className="branch-list">
+                    {tenant.branches.map((branch) => (
+                      <li className="branch-item" key={branch.id}>
+                        <span>
+                          <strong>{branch.name}</strong>
+                          <small>
+                            {branch.code} · {branch.timezone ?? tenant.timezone}
+                          </small>
+                        </span>
+                        <span
+                          className={`branch-status ${branch.is_active ? "" : "branch-status-inactive"}`}
+                        >
+                          {branch.is_active ? "Active" : "Inactive"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : tenant.role === "owner" || tenant.role === "admin" ? (
+                  <form
+                    className="auth-form branch-form"
+                    onSubmit={(event) => createBranch(event, tenant)}
+                  >
+                    <p className="branch-empty">
+                      Add your first branch to start setting up the workspace.
+                    </p>
+                    <label htmlFor={`branch-name-${tenant.id}`}>Branch name</label>
+                    <input
+                      autoComplete="organization"
+                      defaultValue="Main Branch"
+                      id={`branch-name-${tenant.id}`}
+                      maxLength={120}
+                      name="branch-name"
+                      required
+                    />
+                    <label htmlFor={`branch-code-${tenant.id}`}>Branch code</label>
+                    <input
+                      autoCapitalize="characters"
+                      defaultValue="MAIN"
+                      id={`branch-code-${tenant.id}`}
+                      maxLength={20}
+                      name="branch-code"
+                      pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,19}"
+                      required
+                      title="Use up to 20 letters, numbers, hyphens, or underscores."
+                    />
+                    <label htmlFor={`branch-timezone-${tenant.id}`}>Time zone</label>
+                    <input
+                      defaultValue={tenant.timezone}
+                      id={`branch-timezone-${tenant.id}`}
+                      name="branch-timezone"
+                      required
+                    />
+                    {branchErrors[tenant.id] && (
+                      <p className="auth-error" role="alert">
+                        {branchErrors[tenant.id]}
+                      </p>
+                    )}
+                    <button
+                      className="auth-button"
+                      disabled={creatingBranchFor !== null}
+                      type="submit"
+                    >
+                      {creatingBranchFor === tenant.id
+                        ? "Creating branch…"
+                        : "Create first branch"}
+                    </button>
+                  </form>
+                ) : (
+                  <p className="branch-empty">
+                    No branches are assigned to your membership. Ask an owner or
+                    admin to grant branch access.
+                  </p>
+                )}
               </article>
             ))}
           </div>
@@ -229,7 +415,7 @@ export function TenantOnboarding({
             <p className="auth-message" role="status">{createdMessage}</p>
           )}
           <p className="auth-footnote">
-            Branch setup and live business data are the next workspace steps.
+            Live dashboard data is the next workspace step.
           </p>
         </>
       ) : (
