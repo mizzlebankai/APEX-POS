@@ -249,11 +249,16 @@ specification before implementation.
 - **M2 server foundation:** Added an active-device-aware stock adjustment RPC
   with monotonically increasing per-device sequence numbers, idempotent event
   retries, and rejection of revoked, out-of-order, or foreign-user device
-  submissions. No business data is persisted in the browser.
-- **M2 server validation:** GitHub Actions run #21 passed the workspace build,
+  submissions. No business data is persisted in the browser, and the web UI
+  does not call the sync endpoint yet.
+- **M2 conflict registry:** `sync_stock_adjustment` returns structured
+  accepted/conflict results and records reused event IDs or device sequences in
+  an admin-readable, audited registry. Sequence gaps remain retryable errors;
+  conflict resolution actions are not implemented yet.
+- **M2 server validation:** GitHub Actions run #23 passed the workspace build,
   local migration application, and integration tests for ordering, idempotent
-  retries, device ownership, and revoked-device rejection.
-- **Next:** Extend the server sync contract to additional event types and
-  conflict handling. Keep IndexedDB snapshots and the durable client outbox
-  deferred until the local-data protection model is chosen; M3 remains
-  offline-first.
+  retries, device ownership/revocation, conflict logging, and tenant visibility.
+- **Next:** Add event handlers for sales and other domain events as their
+  server-side models are implemented. Keep IndexedDB snapshots and the durable
+  client outbox deferred until the local-data protection model is chosen; M3
+  remains offline-first.
