@@ -250,6 +250,9 @@ specification before implementation.
   with monotonically increasing per-device sequence numbers, idempotent event
   retries, and rejection of revoked, out-of-order, or foreign-user device
   submissions. No business data is persisted in the browser.
+- **M2 server validation:** GitHub Actions run #21 passed the workspace build,
+  local migration application, and integration tests for ordering, idempotent
+  retries, device ownership, and revoked-device rejection.
 - **Next:** Extend the server sync contract to additional event types and
   conflict handling. Keep IndexedDB snapshots and the durable client outbox
   deferred until the local-data protection model is chosen; M3 remains
