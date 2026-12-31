@@ -188,21 +188,23 @@ specification before implementation.
   remote versions match.
 - **Tenant onboarding:** Authenticated users now see their RLS-scoped business
   memberships or can create their first business through
-  `create_tenant_with_owner`. Owners/admins can create the first branch through
-  the branch RLS policy. Currency is explicit; users can select an accessible
-  business and branch, and owners/admins can add branches.
+  `create_tenant_with_owner`. Owners/admins create branches through a
+  server-side RPC that verifies active membership and records an audit event;
+  branch visibility remains RLS-scoped. Currency is explicit; users can select
+  an accessible business and branch.
 - **Live overview:** Displays RLS-scoped active-product counts,
   branch-scoped stock-movement counts, and recent stock activity. Sales metrics
   are intentionally absent until checkout records exist.
 - **Catalog and inventory:** Added tenant-scoped product creation and price
   management, branch inventory from the immutable stock ledger, and audited
   stock adjustments with role checks, idempotency, and a zero-stock floor.
-- **Production schema:** Applied migration `20261231000001` to APEX POS
-  Production; local and remote migration histories match.
+- **Production schema:** Applied migrations `20261231000001` and
+  `20261231000002` to APEX POS Production; local and remote migration histories
+  match.
 - **Local Auth:** Added `http://127.0.0.1:5173` to the Supabase Auth redirect
   allowlist for local magic-link sign-in; the project Site URL was not changed.
 - **Validation:** The frontend build passes, and GitHub Actions runs #5 through
-  #11 passed on ephemeral Supabase stacks, including the catalog
+  #13 passed on ephemeral Supabase stacks, including the catalog
   migration, tenant/branch isolation, price permissions, stock adjustment
   idempotency, zero-stock floor, device revocation, and append-only audit
   checks. Docker/Postgres are not required on the developer machine for these
