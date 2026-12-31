@@ -416,6 +416,19 @@ alter table public.product_barcodes enable row level security;
 alter table public.audit_events enable row level security;
 alter table public.stock_movements enable row level security;
 
+revoke all on table
+  public.tenants,
+  public.tenant_memberships,
+  public.branches,
+  public.branch_memberships,
+  public.devices,
+  public.products,
+  public.product_variants,
+  public.product_barcodes,
+  public.audit_events,
+  public.stock_movements
+from anon, authenticated;
+
 grant usage on schema public to authenticated;
 grant select on public.tenants, public.tenant_memberships to authenticated;
 grant select, insert, update on public.branches to authenticated;
