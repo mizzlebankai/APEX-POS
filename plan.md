@@ -318,19 +318,20 @@ specification before implementation.
 - **M2 remaining acceptance gate:** A deterministic test simulates an app
   restart with a 72-hour-aged encrypted queue and proves that it remains
   syncable. A real 72-hour offline/app-kill drill on the target browser/device
-  is still required before declaring M2 accepted. Run Supabase migrations and
-  RLS integration tests in GitHub Actions on its ephemeral Supabase stack;
-  local Docker/Podman is not required.
+  is still required before declaring M2 accepted. GitHub Actions run 26 passed
+  the workspace build, sync tests, ephemeral migration reset, and Supabase RLS
+  integration tests; local Docker/Podman is not required.
 - **M3 first slice:** Added a branch-scoped cash checkout UI and an atomic
   `complete_sale` RPC. The server prices active catalog items, validates cash
   allocations, locks stock by product, writes immutable sale/payment snapshots
   and negative stock movements, audits completion, and supports same-payload
   idempotent retries. The web checkout remains online-only; offline sale sync,
   split/non-cash payments, discounts, and receipt handling are not implemented.
-  Migration and RLS integration coverage are added but await execution in CI.
-  The Supabase CLI dry run confirms `20261231000007_cash_sales.sql` is the only
-  pending production migration; it has not been applied.
-- **Next:** Push the current changes to trigger the GitHub Actions migration,
-  build, and RLS checks; apply the production migration after CI succeeds.
-  Complete the real 72-hour offline/app-kill drill before marking M2 accepted
-  or starting M3 offline sale sync.
+  GitHub Actions run 26 passed the migration and RLS coverage. Migration
+  `20261231000007` is applied to APEX POS Production; the remote migration
+  ledger matches through version 7, and a read-only check confirmed the sales
+  tables, `complete_sale` RPC, and sales RLS are present.
+- **Next:** Complete the real 72-hour offline/app-kill drill before marking M2
+  accepted or starting M3 offline sale sync. Continue M3 with receipts,
+  payment verification/split allocations after selecting the first Mobile
+  Money provider, and then durable offline sales.
