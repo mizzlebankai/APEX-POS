@@ -1,25 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { BranchCatalog } from "./BranchCatalog";
-import { LiveBranchOverview } from "./LiveBranchOverview";
+import {
+  WorkspaceDashboard,
+  type WorkspaceBranch,
+  type WorkspaceTenant,
+} from "./WorkspaceDashboard";
 
-type TenantSummary = {
-  id: string;
-  name: string;
-  currency_code: string;
-  timezone: string;
-  role: string;
-  branches: BranchSummary[];
-};
-
-type BranchSummary = {
-  id: string;
-  tenant_id: string;
-  code: string;
-  name: string;
-  timezone: string | null;
-  is_active: boolean;
-};
+type TenantSummary = WorkspaceTenant;
+type BranchSummary = WorkspaceBranch;
 
 function createSlug(value: string) {
   return value
@@ -34,10 +22,14 @@ export function TenantOnboarding({
   client,
   userId,
   email,
+  onSignOut,
+  signOutError,
 }: {
   client: SupabaseClient;
   userId: string;
   email: string;
+  onSignOut: () => void;
+  signOutError: string;
 }) {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState("");
@@ -319,8 +311,54 @@ export function TenantOnboarding({
 
   const isLoading = loadState === "loading" || loadedForUser !== userId;
 
+  if (
+    !isLoading &&
+    loadState === "ready" &&
+    selectedTenant &&
+    selectedBranch
+  ) {
+    return (
+      <WorkspaceDashboard
+        branch={selectedBranch}
+        client={client}
+        email={email}
+        onBranchChange={setSelectedBranchId}
+        onBranchCreated={(createdBranch) => {
+          setTenants((current) =>
+            current.map((business) =>
+              business.id === createdBranch.tenant_id
+                ? { ...business, branches: [...business.branches, createdBranch] }
+                : business,
+            ),
+          );
+          setSelectedBranchId(createdBranch.id);
+        }}
+        onSignOut={onSignOut}
+        onTenantChange={(tenantId) => {
+          const nextTenant = tenants.find((tenant) => tenant.id === tenantId);
+          setSelectedTenantId(tenantId);
+          setSelectedBranchId(
+            nextTenant?.branches.find((branch) => branch.is_active)?.id ?? "",
+          );
+        }}
+        signOutError={signOutError}
+        tenant={selectedTenant}
+        tenants={tenants}
+      />
+    );
+  }
+
   return (
-    <>
+    <main className="auth-page">
+      <div className="auth-orbit auth-orbit-one" />
+      <div className="auth-orbit auth-orbit-two" />
+      <section className="auth-card">
+        <img
+          className="auth-logo"
+          src="/assets/Apex%20Labs%20Logo.jpeg"
+          alt="APEX Labs"
+        />
+        <div className="auth-kicker">APEX POS · SECURE WORKSPACE</div>
       {isLoading ? (
         <>
           <h1>Loading your workspace</h1>
@@ -483,41 +521,6 @@ export function TenantOnboarding({
               ) : null}
             </article>
           )}
-          {selectedTenant && activeBranches.length > 0 && (
-            <>
-              <div className="workspace-selectors">
-                <label htmlFor="branch-select">Active branch</label>
-                <select
-                  id="branch-select"
-                  onChange={(event) => setSelectedBranchId(event.target.value)}
-                  value={selectedBranch?.id ?? ""}
-                >
-                  {activeBranches.map((branch) => (
-                    <option key={branch.id} value={branch.id}>
-                      {branch.name} ({branch.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {selectedBranch && (
-                <>
-                  <LiveBranchOverview
-                    accessibleBranchCount={activeBranches.length}
-                    branchId={selectedBranch.id}
-                    client={client}
-                    tenantId={selectedTenant.id}
-                  />
-                  <BranchCatalog
-                    branchId={selectedBranch.id}
-                    client={client}
-                    currencyCode={selectedTenant.currency_code}
-                    role={selectedTenant.role}
-                    tenantId={selectedTenant.id}
-                  />
-                </>
-              )}
-            </>
-          )}
           {selectedTenant && activeBranches.length === 0 && (
             <p className="branch-empty">
               This business has no active branch available to your account yet.
@@ -527,8 +530,7 @@ export function TenantOnboarding({
             <p className="auth-message" role="status">{createdMessage}</p>
           )}
           <p className="auth-footnote">
-            Overview metrics are live, branch-scoped, and limited to the data
-            available in this database.
+            Set up an active branch to open the live APEX POS dashboard.
           </p>
         </>
       ) : (
@@ -605,6 +607,16 @@ export function TenantOnboarding({
           </p>
         </>
       )}
-    </>
+        {signOutError && (
+          <p className="auth-error" role="alert">{signOutError}</p>
+        )}
+        <button className="auth-button auth-secondary" onClick={onSignOut}>
+          Sign out
+        </button>
+      </section>
+      <p className="auth-footer">
+        One platform. Multiple industries. Complete business control.
+      </p>
+    </main>
   );
 }

@@ -8,20 +8,6 @@
   text-rendering: optimizeLegibility;
   font-optical-sizing: auto;
   font-weight: 400;
-  --brand-navy: #071a33;
-  --brand-blue: #0f6cbd;
-  --brand-cyan: #22b8e6;
-  --brand-amber: #f59e0b;
-  --surface: #fff;
-  --canvas: #f4f7fb;
-  --subtle: #eaf1f8;
-  --text-primary: #0f1f33;
-  --text-secondary: #65758b;
-  --border: #e5ebf2;
-  --success: #0e8f7a;
-  --shape-card: 26px;
-  --shape-control: 15px;
-  --shadow-card: 0 2px 6px rgb(18 40 70 / 3%), 0 14px 36px rgb(18 40 70 / 3%);
 }
 
 * { box-sizing: border-box; }
@@ -307,9 +293,31 @@ tbody tr:last-child td { border-bottom: 0; }
 .live-activity-item time { color: #8b99a9; font-size: 8px; text-align: right; }
 .live-empty, .live-data-note { margin: 8px 0; color: #738399; font-size: 10px; line-height: 1.5; }
 .live-data-note { padding-top: 8px; border-top: 1px solid #edf1f5; }
-.auth-page-workspace { align-content: start; justify-items: center; padding-top: 28px; padding-bottom: 24px; }
-.auth-page-workspace .auth-card { width: min(100%, 1080px); }
-.auth-page-workspace .auth-footer { position: static; margin-top: 16px; }
+.workspace-shell { min-height: 100vh; background: var(--canvas); }
+.workspace-switchers { display: grid; gap: 8px; margin: 15px 0 20px; padding: 13px 10px; border: 1px solid rgb(255 255 255 / 8%); border-radius: 17px; background: rgb(255 255 255 / 5%); }
+.workspace-field-label { color: #91a8c1; font-size: 8px; letter-spacing: .12em; font-weight: 700; }
+.workspace-switch-select { width: 100%; min-width: 0; height: 39px; padding: 0 9px; color: #eaf3fc; border: 1px solid rgb(255 255 255 / 12%); border-radius: 11px; outline: none; background: #102b48; font: inherit; font-size: 10px; }
+.workspace-switch-select:focus-visible { outline: 2px solid #22b8e6; outline-offset: 2px; }
+.workspace-business-name { overflow: hidden; color: #fff; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-role-label { color: #91a8c1; font-size: 9px; text-transform: capitalize; }
+.workspace-nav-icon { width: 18px; flex: 0 0 18px; color: #9eb4cc; font-size: 17px; text-align: center; }
+.nav-item-disabled { cursor: not-allowed; opacity: .48; }
+.workspace-signout { width: 100%; min-height: 38px; margin-top: 8px; padding: 0 10px; color: #bed0e3; border: 1px solid rgb(255 255 255 / 10%); border-radius: 12px; background: rgb(255 255 255 / 4%); font-size: 10px; font-weight: 600; text-align: left; cursor: pointer; }
+.workspace-signout:hover { color: #fff; background: rgb(255 255 255 / 9%); }
+.workspace-content .welcome-row { margin-bottom: 18px; }
+.workspace-content .welcome-subtitle { max-width: 620px; line-height: 1.6; }
+.workspace-branch-form-panel { display: grid; grid-template-columns: minmax(190px, .7fr) minmax(0, 1fr); gap: 22px; margin: 0 0 18px; padding: 20px; border: 1px solid #e4ebf3; border-radius: 21px; background: var(--surface); box-shadow: var(--shadow-card); }
+.workspace-branch-form-panel h2, .workspace-next-card h2 { margin: 5px 0 7px; color: #253950; font: 700 17px/1.3 Manrope, "Segoe UI", sans-serif; letter-spacing: -.02em; }
+.workspace-branch-form-panel p, .workspace-next-card p { color: #74849a; font-size: 11px; line-height: 1.6; }
+.workspace-branch-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.workspace-branch-form .auth-button, .workspace-branch-form .auth-error { grid-column: 1 / -1; }
+.workspace-next-card { display: flex; align-items: center; gap: 16px; margin-top: 18px; padding: 18px; border: 1px solid #e4ebf3; border-radius: 20px; background: linear-gradient(110deg, #f8fbff, #fff); }
+.workspace-next-card .placeholder-mark { flex: 0 0 46px; margin: 0; }
+.workspace-next-card > div:nth-child(2) { flex: 1; }
+.workspace-next-card .outline-button { flex: 0 0 auto; }
+.workspace-footer { display: flex; justify-content: space-between; gap: 12px; padding: 19px 3px 4px; color: #8b99a9; font-size: 9px; }
+.workspace-footer span { display: flex; align-items: center; gap: 7px; }
+.workspace-footer i { width: 3px; height: 3px; border-radius: 50%; background: #adb9c6; }
 .branch-catalog { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e7edf3; }
 .branch-catalog-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .branch-catalog-heading .auth-kicker { margin-bottom: 5px; text-align: left; }
@@ -362,10 +370,14 @@ tbody tr:last-child td { border-bottom: 0; }
   .attention-item > svg:last-child { display: none; }
 }
 @media (max-width: 700px) {
-  .auth-page-workspace { padding: 16px 10px; }
-  .auth-page-workspace .auth-card { padding: 24px 16px; }
   .catalog-form { grid-template-columns: 1fr; }
   .catalog-form .auth-button, .catalog-form .auth-error, .catalog-form .auth-message { grid-column: auto; }
+  .workspace-branch-form-panel { grid-template-columns: 1fr; gap: 14px; padding: 16px; }
+  .workspace-branch-form { grid-template-columns: 1fr; }
+  .workspace-branch-form .auth-button, .workspace-branch-form .auth-error { grid-column: auto; }
+  .workspace-next-card { align-items: flex-start; flex-wrap: wrap; padding: 15px; }
+  .workspace-next-card > div:nth-child(2) { flex-basis: calc(100% - 65px); }
+  .workspace-next-card .outline-button { margin-left: 60px; }
   .sidebar { width: min(290px, 85vw); transform: translateX(-105%); transition: transform .24s cubic-bezier(.2,.8,.2,1); }
   .sidebar-open { transform: translateX(0); }
   .scrim { position: fixed; z-index: 15; inset: 0; display: block; width: 100%; border: 0; background: rgb(3 18 34 / 42%); backdrop-filter: blur(2px); }
@@ -377,6 +389,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .search-control { width: 35px; min-width: 35px; height: 35px; justify-content: center; padding: 0; border: 0; background: transparent; }
   .search-control span, .search-control kbd, .online-status { display: none; }
   .notification-button { width: 32px; }
+  .topbar-actions .online-status { display: none; }
   .page-content { padding: 23px 16px 20px; }
   .module-placeholder { min-height: 230px; padding: 24px; }
   .welcome-row { align-items: flex-start; gap: 12px; margin-bottom: 18px; }

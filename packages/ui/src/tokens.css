@@ -1,0 +1,16 @@
+:root {
+  --brand-navy: #071a33;
+  --brand-blue: #0f6cbd;
+  --brand-cyan: #22b8e6;
+  --brand-amber: #f59e0b;
+  --surface: #fff;
+  --canvas: #f4f7fb;
+  --subtle: #eaf1f8;
+  --text-primary: #0f1f33;
+  --text-secondary: #65758b;
+  --border: #e5ebf2;
+  --success: #0e8f7a;
+  --shape-card: 26px;
+  --shape-control: 15px;
+  --shadow-card: 0 2px 6px rgb(18 40 70 / 3%), 0 14px 36px rgb(18 40 70 / 3%);
+}

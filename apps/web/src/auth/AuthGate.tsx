@@ -92,11 +92,23 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
     }
   }
 
+  if (session) {
+    return (
+      <TenantOnboarding
+        client={client}
+        email={session.user.email ?? ""}
+        onSignOut={signOut}
+        signOutError={error}
+        userId={session.user.id}
+      />
+    );
+  }
+
   return (
-    <main className={`auth-page ${session ? "auth-page-workspace" : ""}`}>
+    <main className="auth-page">
       <div className="auth-orbit auth-orbit-one" />
       <div className="auth-orbit auth-orbit-two" />
-      <section className={`auth-card ${session ? "auth-card-workspace" : ""}`}>
+      <section className="auth-card">
         <img
           className="auth-logo"
           src="/assets/Apex%20Labs%20Logo.jpeg"
@@ -108,18 +120,6 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
             <h1>Checking your session</h1>
             <p className="auth-description">Connecting securely to your workspace.</p>
             <div className="auth-loading" role="status">Loading account…</div>
-          </>
-        ) : session ? (
-          <>
-            <TenantOnboarding
-              client={client}
-              email={session.user.email ?? ""}
-              userId={session.user.id}
-            />
-            {error && <p className="auth-error" role="alert">{error}</p>}
-            <button className="auth-button auth-secondary" onClick={signOut}>
-              Sign out
-            </button>
           </>
         ) : (
           <>

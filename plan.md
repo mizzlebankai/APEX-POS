@@ -176,7 +176,7 @@ specification before implementation.
 - **Still requiring product input:** Launch market, first Mobile Money provider,
   supported printer/scanner models, exact local DB encryption/key-management
   approach, and device offline-session expiry.
-- **M1 in progress:** Added the tenant/branch, device, catalog, audit, and
+- **M1 implementation:** Added the tenant/branch, device, catalog, audit, and
   stock-movement migration with role checks and RLS; added passwordless email
   sign-in, Supabase CLI configuration, and GitHub Actions integration tests.
   The approved migration was applied to the APEX POS Production project through
@@ -186,6 +186,12 @@ specification before implementation.
   linked it to APEX POS Production, and reconciled migration
   `20261231000000`; `supabase migration list --remote` confirms the local and
   remote versions match.
+- **M1 workspace layout:** The repository is now an npm workspace with
+  `apps/web`, `apps/desktop`, and `apps/api`, plus `packages/ui`,
+  `packages/sync`, and `packages/stock-ledger`. The web app and public assets
+  live under `apps/web`; shared design tokens are exported from `packages/ui`.
+  Desktop, API, sync, and stock-ledger runtime implementations remain future
+  work in their respective milestones.
 - **Tenant onboarding:** Authenticated users now see their RLS-scoped business
   memberships or can create their first business through
   `create_tenant_with_owner`. Owners/admins create branches through a
@@ -209,6 +215,15 @@ specification before implementation.
   idempotency, zero-stock floor, device revocation, and append-only audit
   checks. Docker/Postgres are not required on the developer machine for these
   checks.
-- **Next:** Build checkout against the priced catalog and branch stock ledger,
-  committing each sale, payment allocation, stock movement, and audit event
-  atomically. Live sales metrics follow the checkout schema.
+- **Current M1 dashboard:** Authenticated users with an active branch now land
+  on the live branch-scoped workspace dashboard, with business/branch
+  switching, catalog and inventory navigation, and owner/admin branch creation.
+  The disconnected sample dashboard remains limited to builds without Supabase
+  configuration. Sales metrics are omitted until checkout data exists.
+- **M1 gate:** Workspace structure and implementation are in place. The
+  current web build and the existing GitHub RLS runs have passed; the updated
+  workflow now builds the web workspace before running RLS integration tests.
+  The M1 security-review gate still requires explicit review before release.
+- **Next:** Follow the selected offline-first sequence: implement durable local
+  storage and synchronization in M2, then build checkout in M3 against the
+  priced catalog and branch stock ledger.
