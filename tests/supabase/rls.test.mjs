@@ -107,6 +107,32 @@ assert.equal(ownerRoleAccess, true, "Tenant bootstrap did not grant the owner ro
 const branchA1 = await createBranch(ownerA.client, tenantA, "Branch A1", "A1");
 const branchA2 = await createBranch(ownerA.client, tenantA, "Branch A2", "A2");
 const branchB1 = await createBranch(ownerB.client, tenantB, "Branch B1", "B1");
+const { data: rpcBranchId, error: rpcBranchError } = await ownerA.client.rpc(
+  "create_branch",
+  {
+    p_tenant_id: tenantA,
+    p_code: `RPC-${randomUUID().slice(0, 6).toUpperCase()}`,
+    p_name: "RPC branch",
+    p_timezone: "Africa/Accra",
+  },
+);
+assert.ifError(rpcBranchError);
+assert.ok(rpcBranchId, "Tenant owner could not create a branch through the RPC.");
+const { data: rpcBranch, error: rpcBranchReadError } = await ownerA.client
+  .from("branches")
+  .select("id")
+  .eq("id", rpcBranchId)
+  .single();
+assert.ifError(rpcBranchReadError);
+assert.equal(rpcBranch.id, rpcBranchId);
+const { data: branchAudit, error: branchAuditError } = await ownerA.client
+  .from("audit_events")
+  .select("action")
+  .eq("entity_id", rpcBranchId)
+  .eq("action", "branch.created")
+  .single();
+assert.ifError(branchAuditError);
+assert.equal(branchAudit.action, "branch.created");
 const productA = await createProduct(ownerA.client, tenantA, `A-${randomUUID()}`);
 const productB = await createProduct(ownerB.client, tenantB, `B-${randomUUID()}`);
 const { data: pricedProduct, error: pricedProductError } =
@@ -146,6 +172,20 @@ const { error: unauthorizedBranchCreateError } = await cashier.client
 assert.ok(
   unauthorizedBranchCreateError,
   "Cashiers must not create tenant branches.",
+);
+
+const { error: unauthorizedBranchRpcError } = await cashier.client.rpc(
+  "create_branch",
+  {
+    p_tenant_id: tenantA,
+    p_code: `NO-RPC-${randomUUID().slice(0, 6).toUpperCase()}`,
+    p_name: "Unauthorized RPC branch",
+    p_timezone: "Africa/Accra",
+  },
+);
+assert.ok(
+  unauthorizedBranchRpcError,
+  "Cashiers must not create branches through the RPC.",
 );
 
 const movementRows = [

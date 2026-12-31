@@ -258,25 +258,28 @@ export function TenantOnboarding({
 
     setCreatingBranchFor(tenant.id);
     try {
-      const { data, error } = await client
-        .from("branches")
-        .insert({
-          tenant_id: tenant.id,
-          code,
-          name,
-          timezone: branchTimezone,
-        })
-        .select("id, tenant_id, code, name, timezone, is_active")
-        .single();
+      const { data: branchId, error } = await client.rpc("create_branch", {
+        p_tenant_id: tenant.id,
+        p_code: code,
+        p_name: name,
+        p_timezone: branchTimezone,
+      });
 
       if (error) {
         throw new Error(error.message);
       }
-      if (!data?.id) {
+      if (typeof branchId !== "string") {
         throw new Error("Branch creation returned an invalid result.");
       }
 
-      const createdBranch: BranchSummary = data;
+      const createdBranch: BranchSummary = {
+        id: branchId,
+        tenant_id: tenant.id,
+        code,
+        name,
+        timezone: branchTimezone,
+        is_active: true,
+      };
       setTenants((current) =>
         current.map((business) =>
           business.id === tenant.id
