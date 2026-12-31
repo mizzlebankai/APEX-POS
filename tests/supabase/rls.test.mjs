@@ -88,6 +88,14 @@ const ownerB = await createUser("owner-b");
 const cashier = await createUser("cashier");
 const tenantA = await createTenant(ownerA.client, "tenant-a");
 const tenantB = await createTenant(ownerB.client, "tenant-b");
+
+const { data: ownerRoleAccess, error: ownerRoleError } = await ownerA.client.rpc(
+  "has_tenant_role",
+  { p_tenant_id: tenantA, p_roles: ["owner", "admin"] },
+);
+assert.ifError(ownerRoleError);
+assert.equal(ownerRoleAccess, true, "Tenant bootstrap did not grant the owner role.");
+
 const branchA1 = await createBranch(ownerA.client, tenantA, "Branch A1", "A1");
 const branchA2 = await createBranch(ownerA.client, tenantA, "Branch A2", "A2");
 const branchB1 = await createBranch(ownerB.client, tenantB, "Branch B1", "B1");
