@@ -1,17 +1,18 @@
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+const supabasePublishableKey =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
 
-if (Boolean(supabaseUrl) !== Boolean(supabaseAnonKey)) {
+if (Boolean(supabaseUrl) !== Boolean(supabasePublishableKey)) {
   throw new Error(
-    "Set both VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable authentication.",
+    "Set both VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to enable authentication.",
   );
 }
 
 export const supabaseClient =
-  supabaseUrl && supabaseAnonKey
-    ? createClient(supabaseUrl, supabaseAnonKey, {
+  supabaseUrl && supabasePublishableKey
+    ? createClient(supabaseUrl, supabasePublishableKey, {
         auth: {
           autoRefreshToken: true,
           detectSessionInUrl: true,
