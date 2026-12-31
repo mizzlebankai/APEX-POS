@@ -340,13 +340,16 @@ specification before implementation.
   a verified Mobile Money payment and sale are written atomically; a confirmed
   failure releases reserved stock. The checkout now supports cash and MTN
   prompts and can recover pending references after a reload. The payer number
-  is not persisted. Mocked payment tests and the web build pass. The migration
-  and Edge Function are not yet deployed, and no MTN credentials or live
-  provider requests have been used; GitHub Actions still needs to validate the
-  migration and RLS coverage.
-- **Next:** Run the updated migration/RLS suite through GitHub Actions. After it
-  passes, separately confirm before applying migration 8 to production; then
-  configure MTN sandbox secrets, deploy the Edge Function, and validate with a
-  sandbox merchant account. The user is conducting the real 72-hour drill;
-  M2 remains pending that result. Receipts, split allocations, and durable
-  offline sales remain separate M3 work.
+  is not persisted. GitHub Actions run 30 passed the web build, payment and
+  sync tests, Deno Edge Function type-check, migration reset, and Supabase RLS
+  tests. After the user said to proceed, migration `20261231000008` was applied
+  to APEX POS Production. The remote ledger matches through version 8; a
+  read-only query confirmed the payment table has RLS, all five RPCs exist, and
+  authenticated users have no direct table-select privilege. The Edge Function
+  is not deployed; no MTN credentials or live provider requests have been used.
+- **Next:** Configure MTN sandbox secrets in Supabase, deploy the Edge Function
+  and web build, then validate a complete payment with an MTN sandbox merchant
+  account. Do not enable production provider credentials before onboarding and
+  sandbox validation. The user is conducting the real 72-hour drill; M2 remains
+  pending that result. Receipts, split allocations, and durable offline sales
+  remain separate M3 work.

@@ -27,8 +27,8 @@ the reservation; an ambiguous network result stays pending and must be
 reconciled with the same reference id. Do not mark a payment successful from
 the browser or treat the initial request acknowledgment as payment.
 
-Apply the database migration only after CI passes and production deployment is
-approved. Then configure the MTN sandbox secrets and deploy the function with
+Migration `20261231000008` is applied to APEX POS Production. The Edge Function
+is not yet deployed. Configure the MTN sandbox secrets, then deploy it with
 `supabase functions deploy mtn-momo`. Do not switch to production until MTN
 merchant onboarding and sandbox validation are complete. See the
 [MTN MoMo Collections API](https://momodeveloper.mtn.com/API-collections) for
