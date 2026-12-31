@@ -209,6 +209,9 @@ specification before implementation.
   match.
 - **Local Auth:** Added `http://127.0.0.1:5173` to the Supabase Auth redirect
   allowlist for local magic-link sign-in; the project Site URL was not changed.
+  The web dev server now binds only to that canonical origin and fails if the
+  port is occupied, preventing Vite's fallback port from separating browser
+  auth sessions.
 - **Validation:** The frontend build passes, and GitHub Actions runs #5 through
   #15 passed on ephemeral Supabase stacks, including the catalog
   migration, tenant/branch isolation, price permissions, stock adjustment
