@@ -68,7 +68,7 @@ declare
   existing_sale public.sales%rowtype;
   line_input jsonb;
   payment_input jsonb;
-  product_id uuid;
+  line_product_id uuid;
   product_id_text text;
   quantity_text text;
   quantity numeric;
@@ -155,23 +155,23 @@ begin
         using errcode = '22023';
     end if;
 
-    product_id := product_id_text::uuid;
+    line_product_id := product_id_text::uuid;
     quantity := quantity_text::numeric;
     if quantity <= 0 or quantity > 99999999999.999 then
       raise exception 'Sale quantities must be positive and within the supported range'
         using errcode = '22023';
     end if;
 
-    if product_id = any(seen_products) then
+    if line_product_id = any(seen_products) then
       raise exception 'A product may appear only once in a sale'
         using errcode = '22023';
     end if;
-    seen_products := pg_catalog.array_append(seen_products, product_id);
+    seen_products := pg_catalog.array_append(seen_products, line_product_id);
 
     normalized_lines := normalized_lines
       || pg_catalog.jsonb_build_array(
         pg_catalog.jsonb_build_object(
-          'product_id', product_id,
+          'product_id', line_product_id,
           'quantity', quantity
         )
       );
@@ -270,14 +270,14 @@ begin
     from pg_catalog.jsonb_array_elements(normalized_lines)
     order by (value ->> 'product_id')::uuid
   loop
-    product_id := (line_input ->> 'product_id')::uuid;
+    line_product_id := (line_input ->> 'product_id')::uuid;
     quantity := (line_input ->> 'quantity')::numeric;
 
     select product.unit_price, product.name, product.sku
       into product_price, product_name, product_sku
     from public.products as product
     where product.tenant_id = p_tenant_id
-      and product.id = product_id
+      and product.id = line_product_id
       and product.is_active
     for share;
 
@@ -297,7 +297,7 @@ begin
     from public.stock_movements as movement
     where movement.tenant_id = p_tenant_id
       and movement.branch_id = p_branch_id
-      and movement.product_id = product_id;
+      and movement.product_id = line_product_id;
 
     if current_quantity < quantity then
       raise exception 'Insufficient stock for product %', product_sku
@@ -334,14 +334,14 @@ begin
     from pg_catalog.jsonb_array_elements(normalized_lines)
     order by (value ->> 'product_id')::uuid
   loop
-    product_id := (line_input ->> 'product_id')::uuid;
+    line_product_id := (line_input ->> 'product_id')::uuid;
     quantity := (line_input ->> 'quantity')::numeric;
 
     select product.unit_price, product.name, product.sku
       into product_price, product_name, product_sku
     from public.products as product
     where product.tenant_id = p_tenant_id
-      and product.id = product_id;
+      and product.id = line_product_id;
 
     line_total := pg_catalog.round(quantity * product_price, 4);
     insert into public.sale_items (
@@ -349,7 +349,7 @@ begin
       quantity, unit_price, line_total
     )
     values (
-      p_tenant_id, p_sale_id, product_id, product_sku, product_name,
+      p_tenant_id, p_sale_id, line_product_id, product_sku, product_name,
       quantity, product_price, line_total
     );
 
@@ -357,7 +357,7 @@ begin
       tenant_id, branch_id, product_id, quantity_delta, reason, reference_id
     )
     values (
-      p_tenant_id, p_branch_id, product_id, -quantity, 'sale', p_sale_id
+      p_tenant_id, p_branch_id, line_product_id, -quantity, 'sale', p_sale_id
     );
   end loop;
 
