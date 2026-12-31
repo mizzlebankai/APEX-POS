@@ -30,7 +30,7 @@ const paymentClient = createMtnMomoClient({
 
 Deno.serve(
   createMtnMomoHandler({
-    createAuthenticatedClient: (authorization) =>
+    createAuthenticatedClient: (authorization: string) =>
       createClient(supabaseUrl, anonKey, {
         global: { headers: { Authorization: authorization } },
         auth: {
