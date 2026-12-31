@@ -373,12 +373,15 @@ const { data: cashierDeviceId, error: cashierDeviceError } =
 assert.ifError(cashierDeviceError);
 assert.ok(cashierDeviceId);
 
-const { error: foreignDeviceError } = await ownerA.client.rpc("adjust_stock", {
-  ...adjustment,
-  p_event_id: randomUUID(),
-  p_device_id: cashierDeviceId,
-  p_device_sequence: 1,
-});
+const { error: foreignDeviceError } = await ownerA.client.rpc(
+  "sync_stock_adjustment",
+  {
+    ...adjustment,
+    p_event_id: randomUUID(),
+    p_device_id: cashierDeviceId,
+    p_device_sequence: 1,
+  },
+);
 assert.ok(foreignDeviceError, "A user must not submit through another user's device.");
 
 const deviceAdjustment = {
@@ -390,9 +393,10 @@ const deviceAdjustment = {
   p_reason: "receipt",
 };
 const { data: firstDeviceAdjustment, error: firstDeviceAdjustmentError } =
-  await ownerA.client.rpc("adjust_stock", deviceAdjustment);
+  await ownerA.client.rpc("sync_stock_adjustment", deviceAdjustment);
 assert.ifError(firstDeviceAdjustmentError);
-assert.equal(firstDeviceAdjustment, deviceAdjustment.p_event_id);
+assert.equal(firstDeviceAdjustment.status, "accepted");
+assert.equal(firstDeviceAdjustment.event_id, deviceAdjustment.p_event_id);
 
 const { data: recordedDeviceMovement, error: recordedDeviceMovementError } =
   await ownerA.client
@@ -405,15 +409,19 @@ assert.equal(recordedDeviceMovement.device_id, deviceId);
 assert.equal(Number(recordedDeviceMovement.device_sequence), 1);
 
 const { data: retriedDeviceAdjustment, error: retriedDeviceAdjustmentError } =
-  await ownerA.client.rpc("adjust_stock", deviceAdjustment);
+  await ownerA.client.rpc("sync_stock_adjustment", deviceAdjustment);
 assert.ifError(retriedDeviceAdjustmentError);
-assert.equal(retriedDeviceAdjustment, deviceAdjustment.p_event_id);
+assert.equal(retriedDeviceAdjustment.status, "accepted");
+assert.equal(retriedDeviceAdjustment.event_id, deviceAdjustment.p_event_id);
 
-const { error: sequenceGapError } = await ownerA.client.rpc("adjust_stock", {
-  ...deviceAdjustment,
-  p_event_id: randomUUID(),
-  p_device_sequence: 3,
-});
+const { error: sequenceGapError } = await ownerA.client.rpc(
+  "sync_stock_adjustment",
+  {
+    ...deviceAdjustment,
+    p_event_id: randomUUID(),
+    p_device_sequence: 3,
+  },
+);
 assert.ok(sequenceGapError, "Device events must be accepted in sequence.");
 
 const secondDeviceAdjustment = {
@@ -423,14 +431,16 @@ const secondDeviceAdjustment = {
   p_quantity_delta: 1,
 };
 const { data: secondDeviceAdjustmentId, error: secondDeviceAdjustmentError } =
-  await ownerA.client.rpc("adjust_stock", secondDeviceAdjustment);
+  await ownerA.client.rpc("sync_stock_adjustment", secondDeviceAdjustment);
 assert.ifError(secondDeviceAdjustmentError);
-assert.equal(secondDeviceAdjustmentId, secondDeviceAdjustment.p_event_id);
+assert.equal(secondDeviceAdjustmentId.status, "accepted");
+assert.equal(secondDeviceAdjustmentId.event_id, secondDeviceAdjustment.p_event_id);
 
 const { data: lateDeviceRetry, error: lateDeviceRetryError } =
-  await ownerA.client.rpc("adjust_stock", deviceAdjustment);
+  await ownerA.client.rpc("sync_stock_adjustment", deviceAdjustment);
 assert.ifError(lateDeviceRetryError);
-assert.equal(lateDeviceRetry, deviceAdjustment.p_event_id);
+assert.equal(lateDeviceRetry.status, "accepted");
+assert.equal(lateDeviceRetry.event_id, deviceAdjustment.p_event_id);
 
 const { data: syncedInventory, error: syncedInventoryError } =
   await ownerA.client.rpc("get_branch_inventory", {
@@ -446,11 +456,73 @@ assert.equal(
   "Device retries must not apply the same stock event more than once.",
 );
 
-const { error: reusedEventError } = await ownerA.client.rpc("adjust_stock", {
-  ...deviceAdjustment,
-  p_quantity_delta: 3,
-});
-assert.ok(reusedEventError, "An event id must not be reused with a new payload.");
+const reusedEventPayload = { ...deviceAdjustment, p_quantity_delta: 3 };
+const { data: reusedEventResult, error: reusedEventError } =
+  await ownerA.client.rpc("sync_stock_adjustment", reusedEventPayload);
+assert.ifError(reusedEventError);
+assert.equal(reusedEventResult.status, "conflict");
+assert.equal(reusedEventResult.conflict_type, "event_id_reused");
+assert.ok(reusedEventResult.conflict_id);
+
+const { data: repeatedConflict, error: repeatedConflictError } =
+  await ownerA.client.rpc("sync_stock_adjustment", reusedEventPayload);
+assert.ifError(repeatedConflictError);
+assert.equal(repeatedConflict.conflict_id, reusedEventResult.conflict_id);
+
+const { data: conflictRecord, error: conflictRecordError } = await ownerA.client
+  .from("sync_conflicts")
+  .select("conflict_type, event_id, device_sequence, attempted_payload")
+  .eq("conflict_id", reusedEventResult.conflict_id)
+  .single();
+assert.ifError(conflictRecordError);
+assert.equal(conflictRecord.conflict_type, "event_id_reused");
+assert.equal(conflictRecord.event_id, deviceAdjustment.p_event_id);
+assert.equal(Number(conflictRecord.device_sequence), 1);
+assert.equal(Number(conflictRecord.attempted_payload.quantity_delta), 3);
+
+const reusedSequencePayload = {
+  ...secondDeviceAdjustment,
+  p_event_id: randomUUID(),
+  p_device_sequence: 1,
+};
+const { data: reusedSequenceResult, error: reusedSequenceError } =
+  await ownerA.client.rpc("sync_stock_adjustment", reusedSequencePayload);
+assert.ifError(reusedSequenceError);
+assert.equal(reusedSequenceResult.status, "conflict");
+assert.equal(reusedSequenceResult.conflict_type, "device_sequence_reused");
+
+const { data: repeatedSequenceConflict, error: repeatedSequenceConflictError } =
+  await ownerA.client.rpc("sync_stock_adjustment", reusedSequencePayload);
+assert.ifError(repeatedSequenceConflictError);
+assert.equal(
+  repeatedSequenceConflict.conflict_id,
+  reusedSequenceResult.conflict_id,
+);
+
+const { data: cashierConflicts, error: cashierConflictsError } =
+  await cashier.client
+    .from("sync_conflicts")
+    .select("conflict_id")
+    .eq("conflict_id", reusedEventResult.conflict_id);
+assert.ifError(cashierConflictsError);
+assert.equal(cashierConflicts.length, 0, "Cashiers must not read sync conflicts.");
+
+const { data: foreignConflicts, error: foreignConflictsError } =
+  await ownerB.client
+    .from("sync_conflicts")
+    .select("conflict_id")
+    .eq("conflict_id", reusedEventResult.conflict_id);
+assert.ifError(foreignConflictsError);
+assert.equal(foreignConflicts.length, 0, "Other tenants must not read sync conflicts.");
+
+const { data: conflictAudit, error: conflictAuditError } = await ownerA.client
+  .from("audit_events")
+  .select("action")
+  .eq("entity_id", reusedEventResult.conflict_id)
+  .eq("action", "sync.conflict_detected")
+  .single();
+assert.ifError(conflictAuditError);
+assert.equal(conflictAudit.action, "sync.conflict_detected");
 
 const { error: revokeError } = await ownerA.client.rpc("revoke_device", {
   p_device_id: deviceId,
@@ -459,7 +531,7 @@ assert.ifError(revokeError);
 
 const revokedEventId = randomUUID();
 const { error: revokedDeviceSyncError } = await ownerA.client.rpc(
-  "adjust_stock",
+  "sync_stock_adjustment",
   {
     ...deviceAdjustment,
     p_event_id: revokedEventId,
