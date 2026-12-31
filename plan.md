@@ -223,12 +223,14 @@ specification before implementation.
   switching, catalog and inventory navigation, and owner/admin branch creation.
   The disconnected sample dashboard remains limited to builds without Supabase
   configuration. Sales metrics are omitted until checkout data exists.
-- **M1 gate:** Workspace structure and implementation are in place. The
-  current web build and the existing GitHub RLS runs have passed; the updated
-  workflow now builds the web workspace before running RLS integration tests.
-  GitHub Actions run #15 passed both the workspace build and RLS integration
-  tests.
-  The M1 security-review gate still requires explicit review before release.
+- **M1 gate:** Workspace implementation, web build, and tenant/branch RLS
+  integration tests are complete; GitHub Actions run #19 passed the build,
+  local migration application, and isolation tests. The M1 source security
+  review found no vulnerabilities in the reviewed authentication, RLS, branch
+  RPC, catalog, pricing, and stock-mutation surfaces. The review did not
+  independently verify the deployed Supabase Auth redirect allowlist or
+  production migration state; confirm those environment settings before
+  release.
 - **M2 web scope decision:** Start with the web client. The user approved the
   app-shell/assigned-branch direction, then chose to keep business data out of
   browser storage for now. The intended offline-session rule for a future
