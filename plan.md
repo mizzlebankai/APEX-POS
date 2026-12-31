@@ -194,11 +194,16 @@ specification before implementation.
 - **Live overview:** Displays RLS-scoped active-product counts,
   branch-scoped stock-movement counts, and recent stock activity. Sales metrics
   are intentionally absent until checkout records exist.
+- **Catalog and inventory:** Added tenant-scoped product creation and price
+  management, branch inventory from the immutable stock ledger, and audited
+  stock adjustments with role checks, idempotency, and a zero-stock floor.
+- **Local Auth:** Added `http://127.0.0.1:5173` to the Supabase Auth redirect
+  allowlist for local magic-link sign-in; the project Site URL was not changed.
 - **Validation:** The frontend build passes, and GitHub Actions runs 5, 6, and
   7 passed the migration plus tenant-isolation, branch-scope,
   device-revocation, and append-only audit checks on an ephemeral Supabase
   stack. Docker/Postgres are not required on the developer machine for these
   checks.
-- **Next:** Implement checkout records before adding live sales metrics; then
-  expand dashboard reporting and branch settings. Configure the local app
-  origin as an allowed Auth redirect if passwordless sign-in requires it.
+- **Next:** Build checkout against the priced catalog and branch stock ledger,
+  committing each sale, payment allocation, stock movement, and audit event
+  atomically. Live sales metrics follow the checkout schema.

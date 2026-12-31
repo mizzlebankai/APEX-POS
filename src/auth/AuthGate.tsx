@@ -93,10 +93,10 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
   }
 
   return (
-    <main className="auth-page">
+    <main className={`auth-page ${session ? "auth-page-workspace" : ""}`}>
       <div className="auth-orbit auth-orbit-one" />
       <div className="auth-orbit auth-orbit-two" />
-      <section className="auth-card">
+      <section className={`auth-card ${session ? "auth-card-workspace" : ""}`}>
         <img
           className="auth-logo"
           src="/assets/Apex%20Labs%20Logo.jpeg"

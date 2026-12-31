@@ -109,6 +109,16 @@ const branchA2 = await createBranch(ownerA.client, tenantA, "Branch A2", "A2");
 const branchB1 = await createBranch(ownerB.client, tenantB, "Branch B1", "B1");
 const productA = await createProduct(ownerA.client, tenantA, `A-${randomUUID()}`);
 const productB = await createProduct(ownerB.client, tenantB, `B-${randomUUID()}`);
+const { data: pricedProduct, error: pricedProductError } =
+  await ownerA.client.rpc("create_catalog_product", {
+    p_tenant_id: tenantA,
+    p_sku: `P-${randomUUID()}`,
+    p_name: "Priced CI sample",
+    p_unit_price: 12.75,
+    p_description: null,
+  });
+assert.ifError(pricedProductError);
+assert.ok(pricedProduct, "Owner could not create a priced catalog product.");
 
 const { error: memberError } = await admin.from("tenant_memberships").insert({
   tenant_id: tenantA,
@@ -189,6 +199,108 @@ assert.deepEqual(
   [branchA1],
   "Stock movement RLS exposed an unassigned branch.",
 );
+
+const { error: directPriceError } = await ownerA.client
+  .from("products")
+  .update({ unit_price: 9 })
+  .eq("id", productA);
+assert.ok(
+  directPriceError,
+  "Product prices must be changed through the permission-checked RPC.",
+);
+
+const { error: priceError } = await ownerA.client.rpc("set_product_price", {
+  p_tenant_id: tenantA,
+  p_product_id: productA,
+  p_unit_price: 2.5,
+});
+assert.ifError(priceError);
+
+const { data: priceAudit, error: priceAuditError } = await ownerA.client
+  .from("audit_events")
+  .select("action, details")
+  .eq("entity_id", productA)
+  .eq("action", "product.price_changed")
+  .single();
+assert.ifError(priceAuditError);
+assert.equal(priceAudit.action, "product.price_changed");
+assert.equal(Number(priceAudit.details.unit_price), 2.5);
+
+const { error: cashierPriceError } = await cashier.client.rpc(
+  "set_product_price",
+  {
+    p_tenant_id: tenantA,
+    p_product_id: productA,
+    p_unit_price: 1,
+  },
+);
+assert.ok(cashierPriceError, "Cashiers must not set catalog prices.");
+
+const { error: foreignPriceError } = await ownerB.client.rpc(
+  "set_product_price",
+  {
+    p_tenant_id: tenantA,
+    p_product_id: productA,
+    p_unit_price: 1,
+  },
+);
+assert.ok(foreignPriceError, "An owner must not set prices in another tenant.");
+
+const adjustmentEventId = randomUUID();
+const adjustment = {
+  p_event_id: adjustmentEventId,
+  p_tenant_id: tenantA,
+  p_branch_id: branchA1,
+  p_product_id: productA,
+  p_quantity_delta: 5,
+  p_reason: "opening_balance",
+};
+const { data: firstAdjustment, error: firstAdjustmentError } =
+  await ownerA.client.rpc("adjust_stock", adjustment);
+assert.ifError(firstAdjustmentError);
+assert.equal(firstAdjustment, adjustmentEventId);
+
+const { data: retriedAdjustment, error: retryAdjustmentError } =
+  await ownerA.client.rpc("adjust_stock", adjustment);
+assert.ifError(retryAdjustmentError);
+assert.equal(retriedAdjustment, adjustmentEventId);
+
+const { error: oversellError } = await ownerA.client.rpc("adjust_stock", {
+  ...adjustment,
+  p_event_id: randomUUID(),
+  p_quantity_delta: -11,
+  p_reason: "correction",
+});
+assert.ok(oversellError, "Stock adjustments must not reduce inventory below zero.");
+
+const { error: cashierAdjustmentError } = await cashier.client.rpc(
+  "adjust_stock",
+  {
+    ...adjustment,
+    p_event_id: randomUUID(),
+  },
+);
+assert.ok(cashierAdjustmentError, "Cashiers must not adjust stock.");
+
+const { data: branchInventory, error: inventoryError } =
+  await cashier.client.rpc("get_branch_inventory", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(inventoryError);
+assert.equal(
+  Number(
+    branchInventory.find((item) => item.product_id === productA).quantity_on_hand,
+  ),
+  10,
+  "Branch inventory did not reflect the stock ledger.",
+);
+
+const { error: unassignedInventoryError } = await cashier.client.rpc(
+  "get_branch_inventory",
+  { p_tenant_id: tenantA, p_branch_id: branchA2 },
+);
+assert.ok(unassignedInventoryError, "Cashiers must not read unassigned inventory.");
 
 const deviceKey = randomUUID();
 const { data: deviceId, error: registerError } = await ownerA.client.rpc(

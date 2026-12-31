@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { BranchCatalog } from "./BranchCatalog";
 import { LiveBranchOverview } from "./LiveBranchOverview";
 
 type TenantSummary = {
@@ -496,12 +497,21 @@ export function TenantOnboarding({
                 </select>
               </div>
               {selectedBranch && (
-                <LiveBranchOverview
-                  accessibleBranchCount={activeBranches.length}
-                  branchId={selectedBranch.id}
-                  client={client}
-                  tenantId={selectedTenant.id}
-                />
+                <>
+                  <LiveBranchOverview
+                    accessibleBranchCount={activeBranches.length}
+                    branchId={selectedBranch.id}
+                    client={client}
+                    tenantId={selectedTenant.id}
+                  />
+                  <BranchCatalog
+                    branchId={selectedBranch.id}
+                    client={client}
+                    currencyCode={selectedTenant.currency_code}
+                    role={selectedTenant.role}
+                    tenantId={selectedTenant.id}
+                  />
+                </>
               )}
             </>
           )}
