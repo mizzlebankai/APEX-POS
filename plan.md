@@ -176,17 +176,25 @@ specification before implementation.
 - **Still requiring product input:** Launch market, first Mobile Money provider,
   supported printer/scanner models, exact local DB encryption/key-management
   approach, and device offline-session expiry.
-- **M1 in progress:** Added a Supabase migration for tenant/branch membership,
-  device registration/revocation, products/variants/barcodes, append-only audit
-  and stock movement tables, role checks, and RLS policies; added a
-  passwordless email sign-in boundary that activates when Supabase environment
-  variables are configured. Added a Supabase CLI config and GitHub Actions
-  workflow that starts a test stack and checks tenant/branch isolation,
-  device-revocation permissions, and audit immutability.
-- **Validation:** The frontend build passes, and GitHub Actions run 5 passed
-  the migration plus the tenant-isolation, branch-scope, device-revocation, and
-  append-only audit integration checks using an ephemeral Supabase stack.
-  Docker/Postgres are not required on the developer machine for these checks.
-- **Next:** Configure local Supabase URL/anon key for the running client when a
-  hosted project is selected, then add authenticated tenant onboarding and
-  connect dashboard values to authorized records.
+- **M1 in progress:** Added the tenant/branch, device, catalog, audit, and
+  stock-movement migration with role checks and RLS; added passwordless email
+  sign-in, Supabase CLI configuration, and GitHub Actions integration tests.
+  The approved migration was applied to the APEX POS Production project through
+  the Supabase SQL Editor. Verification found all 10 core tables, 6 helper
+  functions, 20 RLS policies, and RLS enabled on all 10 tables. Installed
+  Supabase CLI 3.8.0 as a project dev dependency to match the GitHub workflow,
+  linked it to APEX POS Production, and reconciled migration
+  `20261231000000`; `supabase migration list --remote` confirms the local and
+  remote versions match.
+- **Tenant onboarding:** Authenticated users now see their RLS-scoped business
+  memberships or can create their first business through
+  `create_tenant_with_owner`. Currency is explicit; branch setup and live
+  dashboard data remain unimplemented.
+- **Validation:** The frontend build passes, and GitHub Actions runs 5, 6, and
+  7 passed the migration plus tenant-isolation, branch-scope,
+  device-revocation, and append-only audit checks on an ephemeral Supabase
+  stack. Docker/Postgres are not required on the developer machine for these
+  checks.
+- **Next:** Add first-branch setup and connect dashboard values to authorized
+  records. Configure the local app origin as an allowed Auth redirect if
+  passwordless sign-in requires it.

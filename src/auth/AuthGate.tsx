@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import { TenantOnboarding } from "./TenantOnboarding";
 
 export function AuthGate({ client }: { client: SupabaseClient }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -110,12 +111,11 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
           </>
         ) : session ? (
           <>
-            <h1>You’re signed in</h1>
-            <p className="auth-description">
-              Signed in as <strong>{session.user.email}</strong>. Business data
-              stays unavailable until the database migration and tenant
-              onboarding are configured.
-            </p>
+            <TenantOnboarding
+              client={client}
+              email={session.user.email ?? ""}
+              userId={session.user.id}
+            />
             {error && <p className="auth-error" role="alert">{error}</p>}
             <button className="auth-button auth-secondary" onClick={signOut}>
               Sign out
