@@ -210,7 +210,7 @@ specification before implementation.
 - **Local Auth:** Added `http://127.0.0.1:5173` to the Supabase Auth redirect
   allowlist for local magic-link sign-in; the project Site URL was not changed.
 - **Validation:** The frontend build passes, and GitHub Actions runs #5 through
-  #13 passed on ephemeral Supabase stacks, including the catalog
+  #15 passed on ephemeral Supabase stacks, including the catalog
   migration, tenant/branch isolation, price permissions, stock adjustment
   idempotency, zero-stock floor, device revocation, and append-only audit
   checks. Docker/Postgres are not required on the developer machine for these
@@ -223,6 +223,8 @@ specification before implementation.
 - **M1 gate:** Workspace structure and implementation are in place. The
   current web build and the existing GitHub RLS runs have passed; the updated
   workflow now builds the web workspace before running RLS integration tests.
+  GitHub Actions run #15 passed both the workspace build and RLS integration
+  tests.
   The M1 security-review gate still requires explicit review before release.
 - **Next:** Follow the selected offline-first sequence: implement durable local
   storage and synchronization in M2, then build checkout in M3 against the
