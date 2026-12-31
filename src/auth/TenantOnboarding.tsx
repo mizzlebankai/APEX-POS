@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { LiveBranchOverview } from "./LiveBranchOverview";
 
 type TenantSummary = {
   id: string;
@@ -38,6 +39,8 @@ export function TenantOnboarding({
   email: string;
 }) {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState("");
+  const [selectedBranchId, setSelectedBranchId] = useState("");
   const [loadedForUser, setLoadedForUser] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -78,6 +81,8 @@ export function TenantOnboarding({
         if (membershipRows.length === 0) {
           if (active) {
             setTenants([]);
+            setSelectedTenantId("");
+            setSelectedBranchId("");
             setLoadedForUser(userId);
             setLoadState("ready");
           }
@@ -118,12 +123,16 @@ export function TenantOnboarding({
         }
 
         if (active) {
-          setTenants(
-            (tenantRows ?? []).map((tenant) => ({
+          const nextTenants = (tenantRows ?? []).map((tenant) => ({
               ...tenant,
               role: roleByTenant.get(tenant.id) ?? "member",
               branches: branchesByTenant.get(tenant.id) ?? [],
-            })),
+            }));
+          const firstTenant = nextTenants[0];
+          setTenants(nextTenants);
+          setSelectedTenantId(firstTenant?.id ?? "");
+          setSelectedBranchId(
+            firstTenant?.branches.find((branch) => branch.is_active)?.id ?? "",
           );
           setLoadedForUser(userId);
           setLoadState("ready");
@@ -199,6 +208,8 @@ export function TenantOnboarding({
           branches: [],
         },
       ]);
+      setSelectedTenantId(tenantId);
+      setSelectedBranchId("");
       setLoadedForUser(userId);
       setLoadState("ready");
       setCreatedMessage(
@@ -272,6 +283,9 @@ export function TenantOnboarding({
             : business,
         ),
       );
+      if (tenant.id === selectedTenantId) {
+        setSelectedBranchId(createdBranch.id);
+      }
       setBranchMessages((current) => ({
         ...current,
         [tenant.id]: "Branch created. It is now available to this business.",
@@ -288,6 +302,16 @@ export function TenantOnboarding({
       setCreatingBranchFor(null);
     }
   }
+
+  const selectedTenant =
+    tenants.find((tenant) => tenant.id === selectedTenantId) ?? tenants[0];
+  const activeBranches =
+    selectedTenant?.branches.filter((branch) => branch.is_active) ?? [];
+  const selectedBranch =
+    activeBranches.find((branch) => branch.id === selectedBranchId) ??
+    activeBranches[0];
+  const canManageBranches =
+    selectedTenant?.role === "owner" || selectedTenant?.role === "admin";
 
   const isLoading = loadState === "loading" || loadedForUser !== userId;
 
@@ -317,79 +341,121 @@ export function TenantOnboarding({
         </>
       ) : tenants.length > 0 ? (
         <>
-          <h1>Your businesses</h1>
+          <h1>Workspace overview</h1>
           <p className="auth-description">
-            Signed in as <strong>{email}</strong>. These businesses are available
-            to your account.
+            Signed in as <strong>{email}</strong>. Your data is scoped to the
+            business and branch you select.
           </p>
-          <div className="tenant-list">
-            {tenants.map((tenant) => (
-              <article className="tenant-item" key={tenant.id}>
-                <strong>{tenant.name}</strong>
-                <span>
-                  {tenant.role} · {tenant.currency_code} · {tenant.timezone}
-                </span>
-                {branchMessages[tenant.id] && (
-                  <p className="auth-message" role="status">
-                    {branchMessages[tenant.id]}
-                  </p>
-                )}
-                {tenant.branches.length > 0 ? (
-                  <ul className="branch-list">
-                    {tenant.branches.map((branch) => (
-                      <li className="branch-item" key={branch.id}>
-                        <span>
-                          <strong>{branch.name}</strong>
-                          <small>
-                            {branch.code} · {branch.timezone ?? tenant.timezone}
-                          </small>
-                        </span>
-                        <span
-                          className={`branch-status ${branch.is_active ? "" : "branch-status-inactive"}`}
-                        >
-                          {branch.is_active ? "Active" : "Inactive"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : tenant.role === "owner" || tenant.role === "admin" ? (
+          {tenants.length > 1 && (
+            <div className="workspace-selectors">
+              <label htmlFor="business-select">Business</label>
+              <select
+                id="business-select"
+                onChange={(event) => {
+                  const nextTenant = tenants.find(
+                    (tenant) => tenant.id === event.target.value,
+                  );
+                  setSelectedTenantId(event.target.value);
+                  setSelectedBranchId(
+                    nextTenant?.branches.find((branch) => branch.is_active)?.id ??
+                      "",
+                  );
+                }}
+                value={selectedTenant?.id ?? ""}
+              >
+                {tenants.map((tenant) => (
+                  <option key={tenant.id} value={tenant.id}>
+                    {tenant.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {selectedTenant && (
+            <article className="tenant-item">
+              <strong>{selectedTenant.name}</strong>
+              <span>
+                {selectedTenant.role} · {selectedTenant.currency_code} ·{" "}
+                {selectedTenant.timezone}
+              </span>
+              {branchMessages[selectedTenant.id] && (
+                <p className="auth-message" role="status">
+                  {branchMessages[selectedTenant.id]}
+                </p>
+              )}
+              {selectedTenant.branches.length > 0 && (
+                <ul className="branch-list">
+                  {selectedTenant.branches.map((branch) => (
+                    <li className="branch-item" key={branch.id}>
+                      <span>
+                        <strong>{branch.name}</strong>
+                        <small>
+                          {branch.code} · {branch.timezone ?? selectedTenant.timezone}
+                        </small>
+                      </span>
+                      <span
+                        className={`branch-status ${branch.is_active ? "" : "branch-status-inactive"}`}
+                      >
+                        {branch.is_active ? "Active" : "Inactive"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {canManageBranches ? (
+                <details
+                  className="branch-management"
+                  open={selectedTenant.branches.length === 0}
+                >
+                  <summary>
+                    {selectedTenant.branches.length === 0
+                      ? "Create your first branch"
+                      : "Add another branch"}
+                  </summary>
                   <form
                     className="auth-form branch-form"
-                    onSubmit={(event) => createBranch(event, tenant)}
+                    onSubmit={(event) => createBranch(event, selectedTenant)}
                   >
-                    <p className="branch-empty">
-                      Add your first branch to start setting up the workspace.
-                    </p>
-                    <label htmlFor={`branch-name-${tenant.id}`}>Branch name</label>
+                    <label htmlFor={`branch-name-${selectedTenant.id}`}>
+                      Branch name
+                    </label>
                     <input
                       autoComplete="organization"
-                      defaultValue="Main Branch"
-                      id={`branch-name-${tenant.id}`}
+                      defaultValue={
+                        selectedTenant.branches.length === 0 ? "Main Branch" : ""
+                      }
+                      id={`branch-name-${selectedTenant.id}`}
                       maxLength={120}
                       name="branch-name"
                       required
                     />
-                    <label htmlFor={`branch-code-${tenant.id}`}>Branch code</label>
+                    <label htmlFor={`branch-code-${selectedTenant.id}`}>
+                      Branch code
+                    </label>
                     <input
                       autoCapitalize="characters"
-                      defaultValue="MAIN"
-                      id={`branch-code-${tenant.id}`}
+                      defaultValue={
+                        selectedTenant.branches.length === 0 ? "MAIN" : ""
+                      }
+                      id={`branch-code-${selectedTenant.id}`}
                       maxLength={20}
                       name="branch-code"
                       pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,19}"
                       required
                       title="Use up to 20 letters, numbers, hyphens, or underscores."
                     />
-                    <label htmlFor={`branch-timezone-${tenant.id}`}>Time zone</label>
+                    <label htmlFor={`branch-timezone-${selectedTenant.id}`}>
+                      Time zone
+                    </label>
                     <input
-                      defaultValue={tenant.timezone}
-                      id={`branch-timezone-${tenant.id}`}
+                      defaultValue={selectedTenant.timezone}
+                      id={`branch-timezone-${selectedTenant.id}`}
                       name="branch-timezone"
                       required
                     />
-                    {branchErrors[tenant.id] && (
+                    {branchErrors[selectedTenant.id] && (
                       <p className="auth-error" role="alert">
-                        {branchErrors[tenant.id]}
+                        {branchErrors[selectedTenant.id]}
                       </p>
                     )}
                     <button
@@ -397,25 +463,59 @@ export function TenantOnboarding({
                       disabled={creatingBranchFor !== null}
                       type="submit"
                     >
-                      {creatingBranchFor === tenant.id
+                      {creatingBranchFor === selectedTenant.id
                         ? "Creating branch…"
-                        : "Create first branch"}
+                        : selectedTenant.branches.length === 0
+                          ? "Create first branch"
+                          : "Add branch"}
                     </button>
                   </form>
-                ) : (
-                  <p className="branch-empty">
-                    No branches are assigned to your membership. Ask an owner or
-                    admin to grant branch access.
-                  </p>
-                )}
-              </article>
-            ))}
-          </div>
+                </details>
+              ) : selectedTenant.branches.length === 0 ? (
+                <p className="branch-empty">
+                  No branches are assigned to your membership. Ask an owner or
+                  admin to grant branch access.
+                </p>
+              ) : null}
+            </article>
+          )}
+          {selectedTenant && activeBranches.length > 0 && (
+            <>
+              <div className="workspace-selectors">
+                <label htmlFor="branch-select">Active branch</label>
+                <select
+                  id="branch-select"
+                  onChange={(event) => setSelectedBranchId(event.target.value)}
+                  value={selectedBranch?.id ?? ""}
+                >
+                  {activeBranches.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.name} ({branch.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {selectedBranch && (
+                <LiveBranchOverview
+                  accessibleBranchCount={activeBranches.length}
+                  branchId={selectedBranch.id}
+                  client={client}
+                  tenantId={selectedTenant.id}
+                />
+              )}
+            </>
+          )}
+          {selectedTenant && activeBranches.length === 0 && (
+            <p className="branch-empty">
+              This business has no active branch available to your account yet.
+            </p>
+          )}
           {createdMessage && (
             <p className="auth-message" role="status">{createdMessage}</p>
           )}
           <p className="auth-footnote">
-            Live dashboard data is the next workspace step.
+            Overview metrics are live, branch-scoped, and limited to the data
+            available in this database.
           </p>
         </>
       ) : (

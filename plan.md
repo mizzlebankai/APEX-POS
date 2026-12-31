@@ -189,13 +189,16 @@ specification before implementation.
 - **Tenant onboarding:** Authenticated users now see their RLS-scoped business
   memberships or can create their first business through
   `create_tenant_with_owner`. Owners/admins can create the first branch through
-  the branch RLS policy. Currency is explicit; branch management and live
-  dashboard data remain unimplemented.
+  the branch RLS policy. Currency is explicit; users can select an accessible
+  business and branch, and owners/admins can add branches.
+- **Live overview:** Displays RLS-scoped active-product counts,
+  branch-scoped stock-movement counts, and recent stock activity. Sales metrics
+  are intentionally absent until checkout records exist.
 - **Validation:** The frontend build passes, and GitHub Actions runs 5, 6, and
   7 passed the migration plus tenant-isolation, branch-scope,
   device-revocation, and append-only audit checks on an ephemeral Supabase
   stack. Docker/Postgres are not required on the developer machine for these
   checks.
-- **Next:** Connect dashboard values to authorized records and build branch
-  selection/management. Configure the local app origin as an allowed Auth
-  redirect if passwordless sign-in requires it.
+- **Next:** Implement checkout records before adding live sales metrics; then
+  expand dashboard reporting and branch settings. Configure the local app
+  origin as an allowed Auth redirect if passwordless sign-in requires it.
