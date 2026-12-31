@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type InventoryItem = {
   product_id: string;
@@ -56,10 +57,12 @@ export function BranchCatalog({
   const [priceProduct, setPriceProduct] = useState<string | null>(null);
   const [priceError, setPriceError] = useState("");
   const [priceMessage, setPriceMessage] = useState("");
+  const isOnline = useNetworkStatus();
   const canManageProducts = ["owner", "admin", "manager", "stock_clerk"].includes(
     role,
   );
   const canManagePrices = ["owner", "admin", "manager"].includes(role);
+  const canWrite = isOnline && loadState === "ready";
 
   useEffect(() => {
     let active = true;
@@ -67,6 +70,14 @@ export function BranchCatalog({
     setLoadError("");
 
     async function loadInventory() {
+      if (!navigator.onLine) {
+        setLoadError(
+          "You’re offline. Branch inventory is not saved locally; reconnect to load it.",
+        );
+        setLoadState("error");
+        return;
+      }
+
       try {
         const { data, error } = await client.rpc("get_branch_inventory", {
           p_tenant_id: tenantId,
@@ -80,9 +91,11 @@ export function BranchCatalog({
       } catch (error) {
         if (!active) return;
         setLoadError(
-          error instanceof Error
-            ? error.message
-            : "Unable to load branch inventory.",
+          !navigator.onLine
+            ? "You’re offline. Branch inventory is not saved locally; reconnect to load it."
+            : error instanceof Error
+              ? error.message
+              : "Unable to load branch inventory.",
         );
         setLoadState("error");
       }
@@ -98,6 +111,11 @@ export function BranchCatalog({
     event.preventDefault();
     setProductError("");
     setProductMessage("");
+    if (!canWrite) {
+      setProductError("Reconnect and load live inventory before making changes.");
+      return;
+    }
+
     const formData = new FormData(event.currentTarget);
     const form = event.currentTarget;
     const sku = String(formData.get("sku") ?? "").trim();
@@ -139,6 +157,11 @@ export function BranchCatalog({
   ) {
     event.preventDefault();
     setAdjustmentError("");
+    if (!canWrite) {
+      setAdjustmentError("Reconnect and load live inventory before making changes.");
+      return;
+    }
+
     const form = event.currentTarget;
     const formData = new FormData(form);
     const quantityDelta = Number(formData.get("quantity-delta"));
@@ -182,6 +205,11 @@ export function BranchCatalog({
     event.preventDefault();
     setPriceError("");
     setPriceMessage("");
+    if (!canWrite) {
+      setPriceError("Reconnect and load live inventory before making changes.");
+      return;
+    }
+
     const formData = new FormData(event.currentTarget);
     const unitPrice = Number(formData.get("unit-price"));
 
@@ -219,6 +247,7 @@ export function BranchCatalog({
         </div>
         <button
           className="catalog-refresh"
+          disabled={!isOnline}
           onClick={() => setReloadCount((count) => count + 1)}
           type="button"
         >
@@ -226,14 +255,22 @@ export function BranchCatalog({
         </button>
       </div>
 
+      {!isOnline && (
+        <p className="offline-data-note" role="status">
+          {inventory.length > 0
+            ? "Offline: showing inventory already loaded in this tab. It may be stale; changes are disabled."
+            : "Offline: inventory is not saved locally and cannot be loaded."}
+        </p>
+      )}
+
       {canManageProducts && (
         <details className="catalog-create" open={inventory.length === 0}>
           <summary>Add a product</summary>
           <form className="auth-form catalog-form" onSubmit={createProduct}>
             <label htmlFor="catalog-sku">SKU</label>
-            <input id="catalog-sku" maxLength={80} name="sku" required />
+            <input disabled={!canWrite} id="catalog-sku" maxLength={80} name="sku" required />
             <label htmlFor="catalog-name">Product name</label>
-            <input id="catalog-name" maxLength={200} name="name" required />
+            <input disabled={!canWrite} id="catalog-name" maxLength={200} name="name" required />
             {canManagePrices && (
               <>
                 <label htmlFor="catalog-price">
@@ -241,6 +278,7 @@ export function BranchCatalog({
                 </label>
                 <input
                   id="catalog-price"
+                  disabled={!canWrite}
                   min="0"
                   name="unit-price"
                   required
@@ -250,14 +288,14 @@ export function BranchCatalog({
               </>
             )}
             <label htmlFor="catalog-description">Description (optional)</label>
-            <input id="catalog-description" maxLength={1000} name="description" />
+            <input disabled={!canWrite} id="catalog-description" maxLength={1000} name="description" />
             {productError && (
               <p className="auth-error" role="alert">{productError}</p>
             )}
             {productMessage && (
               <p className="auth-message" role="status">{productMessage}</p>
             )}
-            <button className="auth-button" disabled={creatingProduct} type="submit">
+            <button className="auth-button" disabled={creatingProduct || !canWrite} type="submit">
               {creatingProduct ? "Adding product…" : "Add product"}
             </button>
           </form>
@@ -271,6 +309,7 @@ export function BranchCatalog({
           <p className="auth-error" role="alert">{loadError}</p>
           <button
             className="auth-button"
+            disabled={!isOnline}
             onClick={() => setReloadCount((count) => count + 1)}
             type="button"
           >
@@ -305,6 +344,7 @@ export function BranchCatalog({
                     </label>
                     <input
                       defaultValue={Number(item.unit_price)}
+                      disabled={!canWrite}
                       id={`price-${item.product_id}`}
                       min="0"
                       name="unit-price"
@@ -320,7 +360,7 @@ export function BranchCatalog({
                     )}
                     <button
                       className="auth-button"
-                      disabled={priceProduct === item.product_id}
+                      disabled={priceProduct === item.product_id || !canWrite}
                       type="submit"
                     >
                       {priceProduct === item.product_id ? "Saving…" : "Save price"}
@@ -340,6 +380,7 @@ export function BranchCatalog({
                     </label>
                     <input
                       id={`stock-delta-${item.product_id}`}
+                      disabled={!canWrite}
                       name="quantity-delta"
                       required
                       step="0.001"
@@ -348,6 +389,7 @@ export function BranchCatalog({
                     <label htmlFor={`stock-reason-${item.product_id}`}>Reason</label>
                     <select
                       className="catalog-select"
+                      disabled={!canWrite}
                       id={`stock-reason-${item.product_id}`}
                       name="reason"
                       required
@@ -363,7 +405,7 @@ export function BranchCatalog({
                     )}
                     <button
                       className="auth-button"
-                      disabled={adjustingProduct !== null}
+                      disabled={adjustingProduct !== null || !canWrite}
                       type="submit"
                     >
                       {adjustingProduct === item.product_id

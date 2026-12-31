@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BranchCatalog } from "./BranchCatalog";
 import { LiveBranchOverview } from "./LiveBranchOverview";
+import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 export type WorkspaceBranch = {
   id: string;
@@ -54,6 +55,7 @@ export function WorkspaceDashboard({
   const [branchMessage, setBranchMessage] = useState("");
   const activeBranches = tenant.branches.filter((item) => item.is_active);
   const canManageBranches = ["owner", "admin"].includes(tenant.role);
+  const isOnline = useNetworkStatus();
   const initials = email
     .split("@")[0]
     .split(/[._-]/)
@@ -66,6 +68,11 @@ export function WorkspaceDashboard({
     event.preventDefault();
     setBranchError("");
     setBranchMessage("");
+    if (!isOnline) {
+      setBranchError("Connect to the internet before creating a branch.");
+      return;
+    }
+
     const form = event.currentTarget;
     const formData = new FormData(form);
     const code = String(formData.get("branch-code") ?? "").trim().toUpperCase();
@@ -141,6 +148,7 @@ export function WorkspaceDashboard({
           {tenants.length > 1 ? (
             <select
               className="workspace-switch-select"
+              disabled={!isOnline}
               id="business-select"
               onChange={(event) => onTenantChange(event.target.value)}
               value={tenant.id}
@@ -159,6 +167,7 @@ export function WorkspaceDashboard({
           </label>
           <select
             className="workspace-switch-select"
+            disabled={!isOnline}
             id="branch-select"
             onChange={(event) => onBranchChange(event.target.value)}
             value={branch.id}
@@ -206,10 +215,14 @@ export function WorkspaceDashboard({
 
         <div className="sidebar-bottom">
           <div className="sync-card">
-            <div className="sync-indicator"><span /></div>
+            <div className={`sync-indicator ${isOnline ? "" : "sync-indicator-offline"}`}><span /></div>
             <div>
-              <strong>Live workspace</strong>
-              <span>Branch-scoped data</span>
+              <strong>{isOnline ? "Network online" : "Offline · view only"}</strong>
+              <span>
+                {isOnline
+                  ? "Cloud requests checked when used"
+                  : "No business data is stored offline"}
+              </span>
             </div>
           </div>
           <div className="user-profile">
@@ -255,13 +268,18 @@ export function WorkspaceDashboard({
             <strong>{section}</strong>
           </div>
           <div className="topbar-actions">
-            <div className="online-status">
+            <div
+              className={`online-status ${isOnline ? "" : "offline-status"}`}
+              role="status"
+              aria-live="polite"
+            >
               <span className="status-dot" />
-              Live data
+              {isOnline ? "Network online" : "Offline · view only"}
             </div>
             {canManageBranches && (
               <button
                 className="outline-button"
+                disabled={!isOnline}
                 onClick={() => {
                   setBranchFormOpen((open) => !open);
                   setBranchError("");
@@ -275,6 +293,13 @@ export function WorkspaceDashboard({
           </div>
         </header>
 
+        {!isOnline && (
+          <div className="offline-notice" role="status">
+            You’re offline. Only data already loaded in this tab is available;
+            business data is not saved locally. Changes are disabled.
+          </div>
+        )}
+
         <div className="page-content workspace-content">
           <section className="welcome-row">
             <div>
@@ -287,8 +312,12 @@ export function WorkspaceDashboard({
               <h1>{section}</h1>
               <p className="welcome-subtitle">
                 {section === "Overview"
-                  ? "Live business data, scoped to your selected branch."
-                  : "Manage products, prices, and branch stock."}
+                  ? isOnline
+                    ? "Business data, scoped to your selected branch."
+                    : "Offline view of data already loaded in this tab."
+                  : isOnline
+                    ? "Manage products, prices, and branch stock."
+                    : "Offline view only; reconnect to make changes."}
               </p>
             </div>
           </section>
@@ -313,6 +342,7 @@ export function WorkspaceDashboard({
                 <label htmlFor="dashboard-branch-name">Branch name</label>
                 <input
                   autoComplete="organization"
+                  disabled={!isOnline}
                   id="dashboard-branch-name"
                   maxLength={120}
                   name="branch-name"
@@ -321,6 +351,7 @@ export function WorkspaceDashboard({
                 <label htmlFor="dashboard-branch-code">Branch code</label>
                 <input
                   autoCapitalize="characters"
+                  disabled={!isOnline}
                   id="dashboard-branch-code"
                   maxLength={20}
                   name="branch-code"
@@ -330,6 +361,7 @@ export function WorkspaceDashboard({
                 <label htmlFor="dashboard-branch-timezone">Time zone</label>
                 <input
                   defaultValue={tenant.timezone}
+                  disabled={!isOnline}
                   id="dashboard-branch-timezone"
                   name="branch-timezone"
                   required
@@ -339,7 +371,7 @@ export function WorkspaceDashboard({
                 )}
                 <button
                   className="auth-button"
-                  disabled={creatingBranch}
+                  disabled={creatingBranch || !isOnline}
                   type="submit"
                 >
                   {creatingBranch ? "Creating branch…" : "Create branch"}
@@ -408,7 +440,10 @@ export function WorkspaceDashboard({
           )}
 
           <footer className="workspace-footer">
-            <span>APEX POS <i /> Live tenant and branch data</span>
+            <span>
+              APEX POS <i />{" "}
+              {isOnline ? "Tenant and branch data" : "Data shown from this tab only"}
+            </span>
             <span>{tenant.name} · {branch.code}</span>
           </footer>
         </div>

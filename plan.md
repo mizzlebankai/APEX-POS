@@ -229,6 +229,20 @@ specification before implementation.
   GitHub Actions run #15 passed both the workspace build and RLS integration
   tests.
   The M1 security-review gate still requires explicit review before release.
-- **Next:** Follow the selected offline-first sequence: implement durable local
-  storage and synchronization in M2, then build checkout in M3 against the
-  priced catalog and branch stock ledger.
+- **M2 web scope decision:** Start with the web client. The user approved the
+  app-shell/assigned-branch direction, then chose to defer persistence of
+  business data until local-data protection and offline-session policy are
+  decided. Offline business writes remain disabled.
+- **M2 first slice:** Added a production service worker that caches only the
+  static app shell and same-origin assets, plus explicit online/offline status.
+  When connectivity drops, already-rendered branch data remains in memory for
+  the current tab and write controls are disabled. Tenant, branch, catalog, and
+  stock data are not written to browser storage; an offline reload cannot
+  restore an authenticated workspace yet.
+- **M2 shell validation:** The production build passes. A browser check confirmed
+  the cached shell and its static assets load after network requests are blocked;
+  the cache contains no tenant or branch data.
+- **Next:** Decide local cache encryption/key handling and offline-session
+  expiry, then add the assigned-branch IndexedDB snapshot and subsequent
+  idempotent outbox/sync behavior. Checkout remains M3 against the priced
+  catalog and branch stock ledger.

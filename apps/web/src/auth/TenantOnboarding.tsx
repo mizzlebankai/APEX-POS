@@ -5,6 +5,7 @@ import {
   type WorkspaceBranch,
   type WorkspaceTenant,
 } from "./WorkspaceDashboard";
+import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type TenantSummary = WorkspaceTenant;
 type BranchSummary = WorkspaceBranch;
@@ -53,11 +54,23 @@ export function TenantOnboarding({
   const [branchMessages, setBranchMessages] = useState<Record<string, string>>(
     {},
   );
+  const isOnline = useNetworkStatus();
 
   useEffect(() => {
     let active = true;
     setLoadState("loading");
     setLoadError("");
+
+    if (!navigator.onLine) {
+      setLoadError(
+        "You’re offline. Business and branch access is not saved locally; reconnect to continue.",
+      );
+      setLoadedForUser(userId);
+      setLoadState("error");
+      return () => {
+        active = false;
+      };
+    }
 
     async function loadTenants() {
       try {
@@ -133,9 +146,11 @@ export function TenantOnboarding({
       } catch (error) {
         if (!active) return;
         setLoadError(
-          error instanceof Error
-            ? error.message
-            : "Unable to load your business memberships.",
+          !navigator.onLine
+            ? "You’re offline. Business and branch access is not saved locally; reconnect to continue."
+            : error instanceof Error
+              ? error.message
+              : "Unable to load your business memberships.",
         );
         setLoadedForUser(userId);
         setLoadState("error");
@@ -153,6 +168,10 @@ export function TenantOnboarding({
     event.preventDefault();
     setCreateError("");
     setCreatedMessage("");
+    if (!isOnline) {
+      setCreateError("Connect to the internet before creating a business.");
+      return;
+    }
 
     const name = businessName.trim();
     const slug = businessSlug.trim().toLowerCase();
@@ -224,6 +243,14 @@ export function TenantOnboarding({
     tenant: TenantSummary,
   ) {
     event.preventDefault();
+    if (!isOnline) {
+      setBranchErrors((current) => ({
+        ...current,
+        [tenant.id]: "Connect to the internet before creating a branch.",
+      }));
+      return;
+    }
+
     const formData = new FormData(event.currentTarget);
     const code = String(formData.get("branch-code") ?? "").trim().toUpperCase();
     const name = String(formData.get("branch-name") ?? "").trim();
@@ -375,10 +402,11 @@ export function TenantOnboarding({
           <p className="auth-error" role="alert">{loadError}</p>
           <button
             className="auth-button"
+            disabled={!isOnline}
             onClick={() => setReloadCount((count) => count + 1)}
             type="button"
           >
-            Try again
+            {isOnline ? "Try again" : "Reconnect to retry"}
           </button>
         </>
       ) : tenants.length > 0 ? (
@@ -463,6 +491,7 @@ export function TenantOnboarding({
                     </label>
                     <input
                       autoComplete="organization"
+                      disabled={!isOnline}
                       defaultValue={
                         selectedTenant.branches.length === 0 ? "Main Branch" : ""
                       }
@@ -476,6 +505,7 @@ export function TenantOnboarding({
                     </label>
                     <input
                       autoCapitalize="characters"
+                      disabled={!isOnline}
                       defaultValue={
                         selectedTenant.branches.length === 0 ? "MAIN" : ""
                       }
@@ -491,6 +521,7 @@ export function TenantOnboarding({
                     </label>
                     <input
                       defaultValue={selectedTenant.timezone}
+                      disabled={!isOnline}
                       id={`branch-timezone-${selectedTenant.id}`}
                       name="branch-timezone"
                       required
@@ -502,7 +533,7 @@ export function TenantOnboarding({
                     )}
                     <button
                       className="auth-button"
-                      disabled={creatingBranchFor !== null}
+                      disabled={creatingBranchFor !== null || !isOnline}
                       type="submit"
                     >
                       {creatingBranchFor === selectedTenant.id
@@ -544,6 +575,7 @@ export function TenantOnboarding({
             <label htmlFor="business-name">Business name</label>
             <input
               autoComplete="organization"
+              disabled={!isOnline}
               id="business-name"
               maxLength={120}
               onChange={(event) => {
@@ -559,6 +591,7 @@ export function TenantOnboarding({
             <input
               autoCapitalize="none"
               autoComplete="off"
+              disabled={!isOnline}
               id="business-slug"
               maxLength={120}
               onChange={(event) => {
@@ -575,6 +608,7 @@ export function TenantOnboarding({
             <input
               autoCapitalize="characters"
               autoComplete="off"
+              disabled={!isOnline}
               id="business-currency"
               maxLength={3}
               minLength={3}
@@ -588,6 +622,7 @@ export function TenantOnboarding({
             <label htmlFor="business-timezone">Time zone</label>
             <input
               autoComplete="off"
+              disabled={!isOnline}
               id="business-timezone"
               onChange={(event) => setTimezone(event.target.value)}
               required
@@ -597,7 +632,7 @@ export function TenantOnboarding({
             {createError && (
               <p className="auth-error" role="alert">{createError}</p>
             )}
-            <button className="auth-button" disabled={creating} type="submit">
+            <button className="auth-button" disabled={creating || !isOnline} type="submit">
               {creating ? "Creating business…" : "Create business"}
             </button>
           </form>

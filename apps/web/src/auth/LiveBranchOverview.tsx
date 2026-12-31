@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type StockMovement = {
   event_id: string;
@@ -31,6 +32,7 @@ export function LiveBranchOverview({
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState("");
   const [retryCount, setRetryCount] = useState(0);
+  const isOnline = useNetworkStatus();
 
   useEffect(() => {
     let active = true;
@@ -38,6 +40,14 @@ export function LiveBranchOverview({
     setErrorMessage("");
 
     async function loadOverview() {
+      if (!navigator.onLine) {
+        setErrorMessage(
+          "You’re offline. Branch data is not saved locally; reconnect to load metrics.",
+        );
+        setStatus("error");
+        return;
+      }
+
       try {
         const [productsResult, movementCountResult, movementsResult] =
           await Promise.all([
@@ -100,9 +110,11 @@ export function LiveBranchOverview({
       } catch (error) {
         if (!active) return;
         setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Unable to load branch metrics.",
+          !navigator.onLine
+            ? "You’re offline. Branch data is not saved locally; reconnect to load metrics."
+            : error instanceof Error
+              ? error.message
+              : "Unable to load branch metrics.",
         );
         setStatus("error");
       }
@@ -122,6 +134,14 @@ export function LiveBranchOverview({
         <h2>Authorized workspace data</h2>
       </div>
 
+      {!isOnline && (
+        <p className="offline-data-note" role="status">
+          {data
+            ? "Offline: showing metrics already loaded in this tab. They may be stale."
+            : "Offline: business data is not available until you reconnect."}
+        </p>
+      )}
+
       {status === "loading" ? (
         <div className="auth-loading" role="status">Loading live metrics…</div>
       ) : status === "error" ? (
@@ -129,6 +149,7 @@ export function LiveBranchOverview({
           <p className="auth-error" role="alert">{errorMessage}</p>
           <button
             className="auth-button"
+            disabled={!isOnline}
             onClick={() => setRetryCount((count) => count + 1)}
             type="button"
           >
