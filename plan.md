@@ -183,9 +183,10 @@ specification before implementation.
   variables are configured. Added a Supabase CLI config and GitHub Actions
   workflow that starts a test stack and checks tenant/branch isolation,
   device-revocation permissions, and audit immutability.
-- **Validation limitation:** The frontend build and RLS test script syntax pass.
-  This workspace has no Docker, Supabase CLI, Postgres, or GitHub remote, so the
-  migration and GitHub workflow have not run yet.
-- **Next:** Connect this workspace to the intended GitHub repository so the
-  workflow can run there; configure local Supabase URL/anon key only when a
-  hosted project is selected, then add authenticated tenant onboarding.
+- **Validation:** The frontend build passes, and GitHub Actions run 5 passed
+  the migration plus the tenant-isolation, branch-scope, device-revocation, and
+  append-only audit integration checks using an ephemeral Supabase stack.
+  Docker/Postgres are not required on the developer machine for these checks.
+- **Next:** Configure local Supabase URL/anon key for the running client when a
+  hosted project is selected, then add authenticated tenant onboarding and
+  connect dashboard values to authorized records.
