@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { AuthGate } from "./auth/AuthGate";
-import { supabaseClient } from "./lib/supabase";
+import { AuthBootstrap } from "./auth/AuthBootstrap";
+import { supabaseConfiguration } from "./lib/supabase";
 
 type IconName =
   | "overview"
@@ -290,11 +290,11 @@ function DashboardPreview() {
 }
 
 function App() {
-  if (!supabaseClient) {
+  if (!supabaseConfiguration) {
     return <DashboardPreview />;
   }
 
-  return <AuthGate client={supabaseClient} />;
+  return <AuthBootstrap />;
 }
 
 export default App;

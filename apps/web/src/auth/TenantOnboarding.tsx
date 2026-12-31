@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
+import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
 import {
   WorkspaceDashboard,
   type WorkspaceBranch,
@@ -9,6 +11,84 @@ import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type TenantSummary = WorkspaceTenant;
 type BranchSummary = WorkspaceBranch;
+type WorkspaceSnapshot = {
+  tenants: TenantSummary[];
+  selectedTenantId: string;
+  selectedBranchId: string;
+};
+
+function parseWorkspaceBranch(value: unknown): BranchSummary {
+  if (!value || typeof value !== "object") {
+    throw new Error("The encrypted workspace snapshot contains an invalid branch.");
+  }
+  const branch = value as Record<string, unknown>;
+  if (
+    typeof branch.id !== "string" ||
+    typeof branch.tenant_id !== "string" ||
+    typeof branch.code !== "string" ||
+    typeof branch.name !== "string" ||
+    (branch.timezone !== null && typeof branch.timezone !== "string") ||
+    typeof branch.is_active !== "boolean"
+  ) {
+    throw new Error("The encrypted workspace snapshot contains an invalid branch.");
+  }
+  return {
+    id: branch.id,
+    tenant_id: branch.tenant_id,
+    code: branch.code,
+    name: branch.name,
+    timezone: branch.timezone,
+    is_active: branch.is_active,
+  };
+}
+
+function parseWorkspaceTenant(value: unknown): TenantSummary {
+  if (!value || typeof value !== "object") {
+    throw new Error("The encrypted workspace snapshot contains an invalid business.");
+  }
+  const tenant = value as Record<string, unknown>;
+  if (
+    typeof tenant.id !== "string" ||
+    typeof tenant.name !== "string" ||
+    typeof tenant.currency_code !== "string" ||
+    typeof tenant.timezone !== "string" ||
+    typeof tenant.role !== "string" ||
+    !Array.isArray(tenant.branches)
+  ) {
+    throw new Error("The encrypted workspace snapshot contains an invalid business.");
+  }
+  const branches = (tenant.branches as unknown[]).map(parseWorkspaceBranch);
+  return {
+    id: tenant.id,
+    name: tenant.name,
+    currency_code: tenant.currency_code,
+    timezone: tenant.timezone,
+    role: tenant.role,
+    branches,
+  };
+}
+
+function parseWorkspaceSnapshot(value: unknown): WorkspaceSnapshot {
+  if (!value || typeof value !== "object") {
+    throw new Error("The encrypted workspace snapshot has an invalid shape.");
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    !Array.isArray(record.tenants) ||
+    typeof record.selectedTenantId !== "string" ||
+    typeof record.selectedBranchId !== "string"
+  ) {
+    throw new Error("The encrypted workspace snapshot has an invalid shape.");
+  }
+
+  const tenants = (record.tenants as unknown[]).map(parseWorkspaceTenant);
+
+  return {
+    tenants,
+    selectedTenantId: record.selectedTenantId,
+    selectedBranchId: record.selectedBranchId,
+  };
+}
 
 function createSlug(value: string) {
   return value
@@ -21,12 +101,14 @@ function createSlug(value: string) {
 
 export function TenantOnboarding({
   client,
+  localVault,
   userId,
   email,
   onSignOut,
   signOutError,
 }: {
   client: SupabaseClient;
+  localVault: EncryptedSessionStorage;
   userId: string;
   email: string;
   onSignOut: () => void;
@@ -40,6 +122,7 @@ export function TenantOnboarding({
     "loading",
   );
   const [loadError, setLoadError] = useState("");
+  const [cacheWarning, setCacheWarning] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
   const [businessName, setBusinessName] = useState("");
   const [businessSlug, setBusinessSlug] = useState("");
@@ -55,18 +138,78 @@ export function TenantOnboarding({
     {},
   );
   const isOnline = useNetworkStatus();
+  const offlineStore = useMemo(
+    () => new EncryptedOfflineStore({ vault: localVault }),
+    [localVault],
+  );
+  const workspaceScope = useMemo(
+    () => ({
+      tenantId: userId,
+      branchId: "workspace-index",
+      deviceId: localVault.deviceId,
+    }),
+    [localVault.deviceId, userId],
+  );
+
+  async function persistWorkspaceSnapshot(
+    nextTenants: TenantSummary[],
+    nextSelectedTenantId: string,
+    nextSelectedBranchId: string,
+  ) {
+    try {
+      await offlineStore.put(
+        workspaceScope,
+        "workspace-index",
+        "current",
+        {
+          tenants: nextTenants,
+          selectedTenantId: nextSelectedTenantId,
+          selectedBranchId: nextSelectedBranchId,
+        },
+      );
+      setCacheWarning("");
+    } catch (error) {
+      setCacheWarning(
+        error instanceof Error
+          ? `Workspace loaded, but encrypted offline storage failed: ${error.message}`
+          : "Workspace loaded, but encrypted offline storage failed.",
+      );
+    }
+  }
 
   useEffect(() => {
     let active = true;
     setLoadState("loading");
     setLoadError("");
+    setCacheWarning("");
 
     if (!navigator.onLine) {
-      setLoadError(
-        "You’re offline. Business and branch access is not saved locally; reconnect to continue.",
-      );
-      setLoadedForUser(userId);
-      setLoadState("error");
+      void offlineStore
+        .get(workspaceScope, "workspace-index", "current")
+        .then((cached) => {
+          if (cached === null) {
+            throw new Error(
+              "No encrypted workspace snapshot is available. Connect and load your businesses first.",
+            );
+          }
+          const snapshot = parseWorkspaceSnapshot(cached);
+          if (!active) return;
+          setTenants(snapshot.tenants);
+          setSelectedTenantId(snapshot.selectedTenantId);
+          setSelectedBranchId(snapshot.selectedBranchId);
+          setLoadedForUser(userId);
+          setLoadState("ready");
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "Unable to open the encrypted workspace snapshot.",
+          );
+          setLoadedForUser(userId);
+          setLoadState("error");
+        });
       return () => {
         active = false;
       };
@@ -86,6 +229,8 @@ export function TenantOnboarding({
         const membershipRows = memberships ?? [];
         if (membershipRows.length === 0) {
           if (active) {
+            await persistWorkspaceSnapshot([], "", "");
+            if (!active) return;
             setTenants([]);
             setSelectedTenantId("");
             setSelectedBranchId("");
@@ -135,11 +280,17 @@ export function TenantOnboarding({
               branches: branchesByTenant.get(tenant.id) ?? [],
             }));
           const firstTenant = nextTenants[0];
+          const nextBranchId =
+            firstTenant?.branches.find((branch) => branch.is_active)?.id ?? "";
+          await persistWorkspaceSnapshot(
+            nextTenants,
+            firstTenant?.id ?? "",
+            nextBranchId,
+          );
+          if (!active) return;
           setTenants(nextTenants);
           setSelectedTenantId(firstTenant?.id ?? "");
-          setSelectedBranchId(
-            firstTenant?.branches.find((branch) => branch.is_active)?.id ?? "",
-          );
+          setSelectedBranchId(nextBranchId);
           setLoadedForUser(userId);
           setLoadState("ready");
         }
@@ -162,7 +313,7 @@ export function TenantOnboarding({
     return () => {
       active = false;
     };
-  }, [client, reloadCount, userId]);
+  }, [client, offlineStore, reloadCount, userId, workspaceScope]);
 
   async function createBusiness(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -210,7 +361,7 @@ export function TenantOnboarding({
         throw new Error("Business creation returned an invalid result.");
       }
 
-      setTenants([
+      const nextTenants = [
         {
           id: tenantId,
           name,
@@ -219,7 +370,9 @@ export function TenantOnboarding({
           role: "owner",
           branches: [],
         },
-      ]);
+      ];
+      await persistWorkspaceSnapshot(nextTenants, tenantId, "");
+      setTenants(nextTenants);
       setSelectedTenantId(tenantId);
       setSelectedBranchId("");
       setLoadedForUser(userId);
@@ -299,13 +452,17 @@ export function TenantOnboarding({
         timezone: branchTimezone,
         is_active: true,
       };
-      setTenants((current) =>
-        current.map((business) =>
-          business.id === tenant.id
-            ? { ...business, branches: [...business.branches, createdBranch] }
-            : business,
-        ),
+      const nextTenants = tenants.map((business) =>
+        business.id === tenant.id
+          ? { ...business, branches: [...business.branches, createdBranch] }
+          : business,
       );
+      await persistWorkspaceSnapshot(
+        nextTenants,
+        selectedTenantId,
+        selectedTenantId === tenant.id ? createdBranch.id : selectedBranchId,
+      );
+      setTenants(nextTenants);
       if (tenant.id === selectedTenantId) {
         setSelectedBranchId(createdBranch.id);
       }
@@ -349,23 +506,42 @@ export function TenantOnboarding({
         branch={selectedBranch}
         client={client}
         email={email}
-        onBranchChange={setSelectedBranchId}
-        onBranchCreated={(createdBranch) => {
-          setTenants((current) =>
-            current.map((business) =>
-              business.id === createdBranch.tenant_id
-                ? { ...business, branches: [...business.branches, createdBranch] }
-                : business,
-            ),
+        localVault={localVault}
+        userId={userId}
+        workspaceCacheWarning={cacheWarning}
+        onBranchChange={(branchId) => {
+          setSelectedBranchId(branchId);
+          void persistWorkspaceSnapshot(
+            tenants,
+            selectedTenantId,
+            branchId,
           );
+        }}
+        onBranchCreated={(createdBranch) => {
+          const nextTenants = tenants.map((business) =>
+            business.id === createdBranch.tenant_id
+              ? { ...business, branches: [...business.branches, createdBranch] }
+              : business,
+          );
+          setTenants(nextTenants);
           setSelectedBranchId(createdBranch.id);
+          void persistWorkspaceSnapshot(
+            nextTenants,
+            selectedTenantId,
+            createdBranch.id,
+          );
         }}
         onSignOut={onSignOut}
         onTenantChange={(tenantId) => {
           const nextTenant = tenants.find((tenant) => tenant.id === tenantId);
+          const nextBranchId =
+            nextTenant?.branches.find((branch) => branch.is_active)?.id ?? "";
           setSelectedTenantId(tenantId);
-          setSelectedBranchId(
-            nextTenant?.branches.find((branch) => branch.is_active)?.id ?? "",
+          setSelectedBranchId(nextBranchId);
+          void persistWorkspaceSnapshot(
+            tenants,
+            tenantId,
+            nextBranchId,
           );
         }}
         signOutError={signOutError}
@@ -400,6 +576,9 @@ export function TenantOnboarding({
             be checked.
           </p>
           <p className="auth-error" role="alert">{loadError}</p>
+          {cacheWarning && (
+            <p className="auth-error" role="alert">{cacheWarning}</p>
+          )}
           <button
             className="auth-button"
             disabled={!isOnline}
@@ -416,6 +595,9 @@ export function TenantOnboarding({
             Signed in as <strong>{email}</strong>. Your data is scoped to the
             business and branch you select.
           </p>
+          {cacheWarning && (
+            <p className="auth-error" role="alert">{cacheWarning}</p>
+          )}
           {tenants.length > 1 && (
             <div className="workspace-selectors">
               <label htmlFor="business-select">Business</label>

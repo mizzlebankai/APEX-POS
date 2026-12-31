@@ -1,8 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { TenantOnboarding } from "./TenantOnboarding";
 
-export function AuthGate({ client }: { client: SupabaseClient }) {
+export function AuthGate({
+  client,
+  localVault,
+  onLocked,
+}: {
+  client: SupabaseClient;
+  localVault: EncryptedSessionStorage;
+  onLocked: () => void;
+}) {
   const [session, setSession] = useState<Session | null>(null);
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(true);
@@ -82,6 +91,8 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
       const { error: signOutError } = await client.auth.signOut();
       if (signOutError) {
         setError(signOutError.message);
+      } else {
+        onLocked();
       }
     } catch (signOutError) {
       setError(
@@ -97,6 +108,7 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
       <TenantOnboarding
         client={client}
         email={session.user.email ?? ""}
+        localVault={localVault}
         onSignOut={signOut}
         signOutError={error}
         userId={session.user.id}
@@ -125,7 +137,8 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
           <>
             <h1>Welcome to your workspace</h1>
             <p className="auth-description">
-              Enter your work email and we’ll send you a secure sign-in link.
+              Enter your work email to verify your account. The offline
+              passphrase only unlocks this device’s saved session.
             </p>
             <form className="auth-form" onSubmit={sendSignInLink}>
               <label htmlFor="auth-email">Work email</label>
@@ -145,6 +158,13 @@ export function AuthGate({ client }: { client: SupabaseClient }) {
                 {sending ? "Sending secure link…" : "Email me a sign-in link"}
               </button>
             </form>
+            <button
+              className="outline-button auth-reset-button"
+              onClick={onLocked}
+              type="button"
+            >
+              Back to sign-in options
+            </button>
             <p className="auth-footnote">
               Authentication is handled by your configured Supabase project.
             </p>

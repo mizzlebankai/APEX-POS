@@ -524,6 +524,88 @@ const { data: conflictAudit, error: conflictAuditError } = await ownerA.client
 assert.ifError(conflictAuditError);
 assert.equal(conflictAudit.action, "sync.conflict_detected");
 
+const { error: unauthorizedConflictResolutionError } =
+  await cashier.client.rpc("resolve_stock_sync_conflict", {
+    p_conflict_id: reusedEventResult.conflict_id,
+    p_resolution: "discarded",
+    p_replacement_event_id: null,
+  });
+assert.ok(
+  unauthorizedConflictResolutionError,
+  "Cashiers must not resolve stock sync conflicts.",
+);
+const { error: foreignConflictResolutionError } = await ownerB.client.rpc(
+  "resolve_stock_sync_conflict",
+  {
+    p_conflict_id: reusedEventResult.conflict_id,
+    p_resolution: "discarded",
+    p_replacement_event_id: null,
+  },
+);
+assert.ok(
+  foreignConflictResolutionError,
+  "Another tenant must not resolve this stock sync conflict.",
+);
+
+const replacementEventId = randomUUID();
+const { data: requeuedConflict, error: requeuedConflictError } =
+  await ownerA.client.rpc("resolve_stock_sync_conflict", {
+    p_conflict_id: reusedSequenceResult.conflict_id,
+    p_resolution: "requeued",
+    p_replacement_event_id: replacementEventId,
+  });
+assert.ifError(requeuedConflictError);
+assert.equal(requeuedConflict.status, "resolved");
+assert.equal(requeuedConflict.resolution, "requeued");
+assert.equal(requeuedConflict.replacement_event_id, replacementEventId);
+
+const { data: repeatedResolution, error: repeatedResolutionError } =
+  await ownerA.client.rpc("resolve_stock_sync_conflict", {
+    p_conflict_id: reusedSequenceResult.conflict_id,
+    p_resolution: "requeued",
+    p_replacement_event_id: replacementEventId,
+  });
+assert.ifError(repeatedResolutionError);
+assert.equal(repeatedResolution.conflict_id, reusedSequenceResult.conflict_id);
+
+const { error: conflictingResolutionError } = await ownerA.client.rpc(
+  "resolve_stock_sync_conflict",
+  {
+    p_conflict_id: reusedSequenceResult.conflict_id,
+    p_resolution: "discarded",
+    p_replacement_event_id: null,
+  },
+);
+assert.ok(
+  conflictingResolutionError,
+  "A resolved conflict must not be changed to a different resolution.",
+);
+
+const { data: discardedConflict, error: discardedConflictError } =
+  await ownerA.client.rpc("resolve_stock_sync_conflict", {
+    p_conflict_id: reusedEventResult.conflict_id,
+    p_resolution: "discarded",
+    p_replacement_event_id: null,
+  });
+assert.ifError(discardedConflictError);
+assert.equal(discardedConflict.resolution, "discarded");
+assert.equal(discardedConflict.replacement_event_id, null);
+
+const { data: conflictResolutionAudit, error: conflictResolutionAuditError } =
+  await ownerA.client
+    .from("audit_events")
+    .select("action, details")
+    .eq("entity_id", reusedSequenceResult.conflict_id)
+    .eq("action", "sync.conflict_resolved")
+    .single();
+assert.ifError(conflictResolutionAuditError);
+assert.equal(conflictResolutionAudit.action, "sync.conflict_resolved");
+assert.equal(conflictResolutionAudit.details.resolution, "requeued");
+assert.equal(
+  conflictResolutionAudit.details.replacement_event_id,
+  replacementEventId,
+);
+
 const { error: revokeError } = await ownerA.client.rpc("revoke_device", {
   p_device_id: deviceId,
 });
@@ -557,6 +639,61 @@ const { data: rejectedMovement, error: rejectedMovementError } = await ownerA.cl
 assert.ifError(rejectedMovementError);
 assert.equal(rejectedMovement, null, "Rejected device events must not be applied.");
 
+const recoveryArguments = {
+  p_revoked_device_id: deviceId,
+  p_recovery_key: randomUUID(),
+  p_device_key: randomUUID(),
+  p_label: "CI recovered device",
+  p_platform: "desktop",
+};
+const { data: recoveredDeviceId, error: recoveryError } = await ownerA.client.rpc(
+  "recover_revoked_device",
+  recoveryArguments,
+);
+assert.ifError(recoveryError);
+assert.ok(recoveredDeviceId);
+assert.notEqual(recoveredDeviceId, deviceId);
+
+const { data: repeatedRecoveredDeviceId, error: repeatedRecoveryError } =
+  await ownerA.client.rpc("recover_revoked_device", recoveryArguments);
+assert.ifError(repeatedRecoveryError);
+assert.equal(
+  repeatedRecoveredDeviceId,
+  recoveredDeviceId,
+  "Retrying recovery with the same key must return the same replacement device.",
+);
+
+const { data: replacementDevice, error: replacementDeviceError } =
+  await ownerA.client
+    .from("devices")
+    .select("status, last_device_sequence")
+    .eq("id", recoveredDeviceId)
+    .single();
+assert.ifError(replacementDeviceError);
+assert.equal(replacementDevice.status, "active");
+assert.equal(Number(replacementDevice.last_device_sequence), 0);
+
+const { data: deviceRecoveryAudit, error: deviceRecoveryAuditError } =
+  await ownerA.client
+    .from("audit_events")
+    .select("action, details")
+    .eq("entity_id", recoveredDeviceId)
+    .eq("action", "device.recovered")
+    .single();
+assert.ifError(deviceRecoveryAuditError);
+assert.equal(deviceRecoveryAudit.action, "device.recovered");
+assert.equal(deviceRecoveryAudit.details.revoked_device_id, deviceId);
+
+const { error: foreignRecoveryError } = await ownerB.client.rpc(
+  "recover_revoked_device",
+  {
+    ...recoveryArguments,
+    p_recovery_key: randomUUID(),
+    p_device_key: randomUUID(),
+  },
+);
+assert.ok(foreignRecoveryError, "A different tenant must not recover this device.");
+
 const auditEventId = randomUUID();
 const { error: auditInsertError } = await admin
   .from("audit_events")
@@ -582,5 +719,176 @@ const { data: auditAfterUpdate, error: auditReadError } = await ownerA.client
   .single();
 assert.ifError(auditReadError);
 assert.equal(auditAfterUpdate.action, "ci_test");
+
+const saleId = randomUUID();
+const saleArguments = {
+  p_sale_id: saleId,
+  p_tenant_id: tenantA,
+  p_branch_id: branchA1,
+  p_lines: [{ product_id: productA, quantity: "2.000" }],
+  p_payments: [{ method: "cash", amount: "5.0000" }],
+};
+const { data: completedSale, error: completeSaleError } =
+  await ownerA.client.rpc("complete_sale", saleArguments);
+assert.ifError(completeSaleError);
+assert.equal(completedSale, saleId);
+
+const { data: retriedSale, error: retrySaleError } =
+  await ownerA.client.rpc("complete_sale", saleArguments);
+assert.ifError(retrySaleError);
+assert.equal(retriedSale, saleId, "Retrying a sale must not duplicate it.");
+
+const { error: reusedSaleError } = await ownerA.client.rpc("complete_sale", {
+  ...saleArguments,
+  p_lines: [{ product_id: productA, quantity: "3.000" }],
+  p_payments: [{ method: "cash", amount: "7.5000" }],
+});
+assert.ok(reusedSaleError, "A sale id must not be reused for a different cart.");
+
+const rejectedUnderpaidSaleId = randomUUID();
+const { error: underpaidSaleError } = await ownerA.client.rpc("complete_sale", {
+  ...saleArguments,
+  p_sale_id: rejectedUnderpaidSaleId,
+  p_payments: [{ method: "cash", amount: "4.9999" }],
+});
+assert.ok(underpaidSaleError, "Cash allocations must equal the sale total.");
+const { data: rejectedUnderpaidSale, error: rejectedUnderpaidReadError } =
+  await ownerA.client
+    .from("sales")
+    .select("id")
+    .eq("id", rejectedUnderpaidSaleId)
+    .maybeSingle();
+assert.ifError(rejectedUnderpaidReadError);
+assert.equal(
+  rejectedUnderpaidSale,
+  null,
+  "A rejected checkout must not leave a partial sale record.",
+);
+
+const { error: unverifiedSaleError } = await ownerA.client.rpc("complete_sale", {
+  ...saleArguments,
+  p_sale_id: randomUUID(),
+  p_payments: [{ method: "mobile_money", amount: "5.0000" }],
+});
+assert.ok(
+  unverifiedSaleError,
+  "Unverified Mobile Money must not be recorded as a completed cash sale.",
+);
+
+const { error: oversoldSaleError } = await ownerA.client.rpc("complete_sale", {
+  ...saleArguments,
+  p_sale_id: randomUUID(),
+  p_lines: [{ product_id: productA, quantity: "100.000" }],
+  p_payments: [{ method: "cash", amount: "250.0000" }],
+});
+assert.ok(oversoldSaleError, "A sale must not reduce branch stock below zero.");
+
+const { data: saleRecord, error: saleReadError } = await ownerA.client
+  .from("sales")
+  .select("id, branch_id, status, subtotal, total, currency_code")
+  .eq("id", saleId)
+  .single();
+assert.ifError(saleReadError);
+assert.equal(saleRecord.status, "completed");
+assert.equal(Number(saleRecord.subtotal), 5);
+assert.equal(Number(saleRecord.total), 5);
+assert.equal(saleRecord.currency_code, "GHS");
+
+const { data: saleItem, error: saleItemError } = await ownerA.client
+  .from("sale_items")
+  .select("product_id, quantity, unit_price, line_total")
+  .eq("sale_id", saleId)
+  .single();
+assert.ifError(saleItemError);
+assert.equal(saleItem.product_id, productA);
+assert.equal(Number(saleItem.quantity), 2);
+assert.equal(Number(saleItem.unit_price), 2.5);
+assert.equal(Number(saleItem.line_total), 5);
+
+const { data: salePayment, error: salePaymentError } = await ownerA.client
+  .from("sale_payments")
+  .select("method, amount, verification_status")
+  .eq("sale_id", saleId)
+  .single();
+assert.ifError(salePaymentError);
+assert.equal(salePayment.method, "cash");
+assert.equal(Number(salePayment.amount), 5);
+assert.equal(salePayment.verification_status, "verified");
+
+const { data: saleAudit, error: saleAuditError } = await ownerA.client
+  .from("audit_events")
+  .select("action, details")
+  .eq("entity_id", saleId)
+  .eq("action", "sale.completed")
+  .single();
+assert.ifError(saleAuditError);
+assert.equal(saleAudit.action, "sale.completed");
+assert.equal(Number(saleAudit.details.total), 5);
+
+const { error: saleUpdateError } = await ownerA.client
+  .from("sales")
+  .update({ total: 0 })
+  .eq("id", saleId);
+assert.ok(saleUpdateError, "Completed sales must not be directly mutable.");
+
+const { data: inventoryAfterSale, error: inventoryAfterSaleError } =
+  await ownerA.client.rpc("get_branch_inventory", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(inventoryAfterSaleError);
+assert.equal(
+  Number(
+    inventoryAfterSale.find((item) => item.product_id === productA)
+      .quantity_on_hand,
+  ),
+  11,
+  "Completing a sale must atomically reduce the stock ledger.",
+);
+
+const { data: cashierSale, error: cashierSaleError } = await cashier.client.rpc(
+  "complete_sale",
+  {
+    ...saleArguments,
+    p_sale_id: randomUUID(),
+    p_lines: [{ product_id: productA, quantity: "1.000" }],
+    p_payments: [{ method: "cash", amount: "2.5000" }],
+  },
+);
+assert.ifError(cashierSaleError);
+assert.ok(cashierSale, "An assigned cashier must be able to complete a sale.");
+
+const { error: foreignSaleError } = await ownerB.client.rpc("complete_sale", {
+  ...saleArguments,
+  p_sale_id: randomUUID(),
+});
+assert.ok(foreignSaleError, "A different tenant must not complete this sale.");
+
+const { data: unassignedSales, error: unassignedSalesError } =
+  await cashier.client
+    .from("sales")
+    .select("id")
+    .eq("branch_id", branchA2);
+assert.ifError(unassignedSalesError);
+assert.equal(
+  unassignedSales.length,
+  0,
+  "Sales RLS must restrict cashiers to assigned branches.",
+);
+
+const { error: directSaleInsertError } = await ownerA.client
+  .from("sales")
+  .insert({
+    id: randomUUID(),
+    tenant_id: tenantA,
+    branch_id: branchA1,
+    created_by: ownerA.id,
+    subtotal: 1,
+    total: 1,
+    currency_code: "GHS",
+    request_lines: [],
+    request_payments: [],
+  });
+assert.ok(directSaleInsertError, "Sales must be created only through the RPC.");
 
 console.log("Supabase RLS integration tests passed.");

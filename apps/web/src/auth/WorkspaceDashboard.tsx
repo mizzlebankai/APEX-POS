@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { BranchCatalog } from "./BranchCatalog";
 import { LiveBranchOverview } from "./LiveBranchOverview";
+import { SaleCheckout } from "./SaleCheckout";
+import { SyncCenter } from "./SyncCenter";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 export type WorkspaceBranch = {
@@ -22,26 +25,36 @@ export type WorkspaceTenant = {
   branches: WorkspaceBranch[];
 };
 
-type DashboardSection = "Overview" | "Catalog & inventory";
+type DashboardSection =
+  | "Overview"
+  | "Point of sale"
+  | "Catalog & inventory"
+  | "Offline & sync";
 
 export function WorkspaceDashboard({
   client,
+  localVault,
+  userId,
   email,
   tenants,
   tenant,
   branch,
   signOutError,
+  workspaceCacheWarning,
   onTenantChange,
   onBranchChange,
   onBranchCreated,
   onSignOut,
 }: {
   client: SupabaseClient;
+  localVault: EncryptedSessionStorage;
+  userId: string;
   email: string;
   tenants: WorkspaceTenant[];
   tenant: WorkspaceTenant;
   branch: WorkspaceBranch;
   signOutError: string;
+  workspaceCacheWarning: string;
   onTenantChange: (tenantId: string) => void;
   onBranchChange: (branchId: string) => void;
   onBranchCreated: (branch: WorkspaceBranch) => void;
@@ -196,6 +209,15 @@ export function WorkspaceDashboard({
               <span>Overview</span>
             </button>
             <button
+              className={`nav-item ${section === "Point of sale" ? "nav-item-active" : ""}`}
+              onClick={() => navigate("Point of sale")}
+              aria-current={section === "Point of sale" ? "page" : undefined}
+              type="button"
+            >
+              <span className="workspace-nav-icon" aria-hidden="true">▤</span>
+              <span>Point of sale</span>
+            </button>
+            <button
               className={`nav-item ${section === "Catalog & inventory" ? "nav-item-active" : ""}`}
               onClick={() => navigate("Catalog & inventory")}
               aria-current={
@@ -206,10 +228,15 @@ export function WorkspaceDashboard({
               <span className="workspace-nav-icon" aria-hidden="true">◈</span>
               <span>Catalog & inventory</span>
             </button>
-            <div className="nav-item nav-item-disabled" aria-disabled="true">
+            <button
+              className={`nav-item ${section === "Offline & sync" ? "nav-item-active" : ""}`}
+              onClick={() => navigate("Offline & sync")}
+              aria-current={section === "Offline & sync" ? "page" : undefined}
+              type="button"
+            >
               <span className="workspace-nav-icon" aria-hidden="true">↻</span>
-              <span>Offline & sync · M2</span>
-            </div>
+              <span>Offline & sync</span>
+            </button>
           </div>
         </nav>
 
@@ -217,11 +244,11 @@ export function WorkspaceDashboard({
           <div className="sync-card">
             <div className={`sync-indicator ${isOnline ? "" : "sync-indicator-offline"}`}><span /></div>
             <div>
-              <strong>{isOnline ? "Network online" : "Offline · view only"}</strong>
+              <strong>{isOnline ? "Network online" : "Offline · limited access"}</strong>
               <span>
                 {isOnline
-                  ? "Cloud requests checked when used"
-                  : "No business data is stored offline"}
+                  ? "Branch snapshots encrypted on this device"
+                  : "Encrypted snapshots · stock queue"}
               </span>
             </div>
           </div>
@@ -274,7 +301,7 @@ export function WorkspaceDashboard({
               aria-live="polite"
             >
               <span className="status-dot" />
-              {isOnline ? "Network online" : "Offline · view only"}
+              {isOnline ? "Network online" : "Offline · sync queued"}
             </div>
             {canManageBranches && (
               <button
@@ -295,9 +322,13 @@ export function WorkspaceDashboard({
 
         {!isOnline && (
           <div className="offline-notice" role="status">
-            You’re offline. Only data already loaded in this tab is available;
-            business data is not saved locally. Changes are disabled.
+            You’re offline. Previously loaded branch snapshots are encrypted on
+            this device and may be stale. Stock adjustments can queue only after
+            branch-device registration; other changes remain disabled.
           </div>
+        )}
+        {workspaceCacheWarning && (
+          <div className="auth-error" role="alert">{workspaceCacheWarning}</div>
         )}
 
         <div className="page-content workspace-content">
@@ -315,9 +346,17 @@ export function WorkspaceDashboard({
                   ? isOnline
                     ? "Business data, scoped to your selected branch."
                     : "Offline view of data already loaded in this tab."
-                  : isOnline
-                    ? "Manage products, prices, and branch stock."
-                    : "Offline view only; reconnect to make changes."}
+                  : section === "Catalog & inventory"
+                    ? isOnline
+                      ? "Manage products, prices, and branch stock."
+                      : "Encrypted branch snapshot; eligible stock changes queue for sync."
+                    : section === "Point of sale"
+                      ? isOnline
+                        ? "Build and complete branch-scoped cash sales."
+                        : "Cash checkout requires a live stock check in this first slice."
+                    : isOnline
+                      ? "Review queued stock adjustments, retries, and conflicts."
+                      : "Review encrypted local stock work; sync actions resume when online."}
               </p>
             </div>
           </section>
@@ -407,35 +446,56 @@ export function WorkspaceDashboard({
                 accessibleBranchCount={activeBranches.length}
                 branchId={branch.id}
                 client={client}
+                localVault={localVault}
                 tenantId={tenant.id}
               />
               <section className="workspace-next-card">
                 <div className="placeholder-mark" aria-hidden="true">▣</div>
                 <div>
-                  <div className="card-kicker">NEXT MILESTONE · M2</div>
-                  <h2>Offline engine and synchronization</h2>
+                  <div className="card-kicker">MILESTONE M2 · SYNC</div>
+                  <h2>Encrypted stock adjustments</h2>
                   <p>
-                    The next phase adds durable local work and safe synchronization.
-                    Checkout follows in M3 and will use this foundation for
-                    offline sales.
+                    Branch snapshots are protected locally, and eligible stock
+                    adjustments sync in device order with retry and conflict
+                    review.
                   </p>
                 </div>
                 <button
                   className="outline-button"
-                  onClick={() => navigate("Catalog & inventory")}
+                  onClick={() => navigate("Offline & sync")}
                   type="button"
                 >
-                  View catalog
+                  Open Sync Centre
                 </button>
               </section>
             </>
-          ) : (
+          ) : section === "Catalog & inventory" ? (
             <BranchCatalog
+              branchId={branch.id}
+              client={client}
+              currencyCode={tenant.currency_code}
+              localVault={localVault}
+              role={tenant.role}
+              tenantId={tenant.id}
+              userId={userId}
+            />
+          ) : section === "Point of sale" ? (
+            <SaleCheckout
               branchId={branch.id}
               client={client}
               currencyCode={tenant.currency_code}
               role={tenant.role}
               tenantId={tenant.id}
+            />
+          ) : (
+            <SyncCenter
+              branchId={branch.id}
+              branchName={branch.name}
+              client={client}
+              localVault={localVault}
+              role={tenant.role}
+              tenantId={tenant.id}
+              userId={userId}
             />
           )}
 

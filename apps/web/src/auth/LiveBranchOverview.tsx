@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
+import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type StockMovement = {
@@ -17,13 +19,61 @@ type OverviewData = {
   productNames: Map<string, string>;
 };
 
+function parseOverviewSnapshot(value: unknown): OverviewData {
+  if (!value || typeof value !== "object") {
+    throw new Error("The encrypted branch overview has an invalid shape.");
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.activeProductCount !== "number" ||
+    typeof record.movementCount !== "number" ||
+    !Array.isArray(record.movements) ||
+    !Array.isArray(record.productNames)
+  ) {
+    throw new Error("The encrypted branch overview has an invalid shape.");
+  }
+  const movements = record.movements as StockMovement[];
+  if (
+    movements.some(
+      (movement) =>
+        !movement ||
+        typeof movement.event_id !== "string" ||
+        typeof movement.product_id !== "string" ||
+        !["number", "string"].includes(typeof movement.quantity_delta) ||
+        typeof movement.reason !== "string" ||
+        typeof movement.occurred_at !== "string",
+    )
+  ) {
+    throw new Error("The encrypted branch overview contains invalid activity.");
+  }
+  const productNames = new Map<string, string>();
+  for (const pair of record.productNames) {
+    if (
+      !Array.isArray(pair) ||
+      typeof pair[0] !== "string" ||
+      typeof pair[1] !== "string"
+    ) {
+      throw new Error("The encrypted branch overview has invalid product names.");
+    }
+    productNames.set(pair[0], pair[1]);
+  }
+  return {
+    activeProductCount: record.activeProductCount,
+    movementCount: record.movementCount,
+    movements,
+    productNames,
+  };
+}
+
 export function LiveBranchOverview({
   client,
+  localVault,
   tenantId,
   branchId,
   accessibleBranchCount,
 }: {
   client: SupabaseClient;
+  localVault: EncryptedSessionStorage;
   tenantId: string;
   branchId: string;
   accessibleBranchCount: number;
@@ -31,20 +81,54 @@ export function LiveBranchOverview({
   const [data, setData] = useState<OverviewData | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState("");
+  const [cacheWarning, setCacheWarning] = useState("");
   const [retryCount, setRetryCount] = useState(0);
   const isOnline = useNetworkStatus();
+  const offlineStore = useMemo(
+    () => new EncryptedOfflineStore({ vault: localVault }),
+    [localVault],
+  );
+  const scope = useMemo(
+    () => ({
+      tenantId,
+      branchId,
+      deviceId: localVault.deviceId,
+    }),
+    [branchId, localVault.deviceId, tenantId],
+  );
 
   useEffect(() => {
     let active = true;
     setStatus("loading");
     setErrorMessage("");
+    setCacheWarning("");
+
+    async function loadCachedOverview() {
+      const cached = await offlineStore.get(scope, "branch-overview", "current");
+      if (cached === null) {
+        throw new Error(
+          "No encrypted overview snapshot is available. Connect and load this branch first.",
+        );
+      }
+      const snapshot = parseOverviewSnapshot(cached);
+      if (!active) return;
+      setData(snapshot);
+      setStatus("ready");
+    }
 
     async function loadOverview() {
       if (!navigator.onLine) {
-        setErrorMessage(
-          "You’re offline. Branch data is not saved locally; reconnect to load metrics.",
-        );
-        setStatus("error");
+        try {
+          await loadCachedOverview();
+        } catch (error) {
+          if (!active) return;
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Unable to open the encrypted branch overview.",
+          );
+          setStatus("error");
+        }
         return;
       }
 
@@ -100,23 +184,50 @@ export function LiveBranchOverview({
         }
 
         if (!active) return;
-        setData({
+        const overview = {
           activeProductCount: productsResult.count ?? 0,
           movementCount: movementCountResult.count ?? 0,
           movements,
           productNames,
-        });
+        };
+        setData(overview);
         setStatus("ready");
+        try {
+          await offlineStore.put(scope, "branch-overview", "current", {
+            ...overview,
+            productNames: [...productNames.entries()],
+          });
+        } catch (cacheError) {
+          if (active) {
+            setCacheWarning(
+              cacheError instanceof Error
+                ? `Live metrics loaded, but encrypted offline storage failed: ${cacheError.message}`
+                : "Live metrics loaded, but encrypted offline storage failed.",
+            );
+          }
+        }
       } catch (error) {
         if (!active) return;
-        setErrorMessage(
-          !navigator.onLine
-            ? "You’re offline. Branch data is not saved locally; reconnect to load metrics."
-            : error instanceof Error
+        if (!navigator.onLine) {
+          try {
+            await loadCachedOverview();
+          } catch (cacheError) {
+            if (!active) return;
+            setErrorMessage(
+              cacheError instanceof Error
+                ? cacheError.message
+                : "Unable to open the encrypted branch overview.",
+            );
+            setStatus("error");
+          }
+        } else {
+          setErrorMessage(
+            error instanceof Error
               ? error.message
               : "Unable to load branch metrics.",
-        );
-        setStatus("error");
+          );
+          setStatus("error");
+        }
       }
     }
 
@@ -125,7 +236,7 @@ export function LiveBranchOverview({
     return () => {
       active = false;
     };
-  }, [branchId, client, retryCount, tenantId]);
+  }, [branchId, client, offlineStore, retryCount, scope, tenantId]);
 
   return (
     <section className="live-overview" aria-label="Live branch overview">
@@ -137,9 +248,12 @@ export function LiveBranchOverview({
       {!isOnline && (
         <p className="offline-data-note" role="status">
           {data
-            ? "Offline: showing metrics already loaded in this tab. They may be stale."
-            : "Offline: business data is not available until you reconnect."}
+            ? "Offline: showing the encrypted overview snapshot for this branch. It may be stale."
+            : "Offline: no encrypted overview snapshot is available for this branch."}
         </p>
+      )}
+      {cacheWarning && (
+        <p className="offline-data-note" role="status">{cacheWarning}</p>
       )}
 
       {status === "loading" ? (

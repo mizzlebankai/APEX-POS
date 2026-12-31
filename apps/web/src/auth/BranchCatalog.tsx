@@ -1,5 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
+import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
+import { StockAdjustmentOutbox } from "../../../../packages/sync/src/stockAdjustmentOutbox.mjs";
+import {
+  ensureRegisteredDevice,
+  getCachedDeviceRegistration,
+} from "../lib/registeredDevice";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type InventoryItem = {
@@ -8,6 +15,16 @@ type InventoryItem = {
   name: string;
   unit_price: number | string;
   quantity_on_hand: number | string;
+};
+
+type BrowserDeviceRegistration = {
+  userId: string;
+  tenantId: string;
+  branchId: string;
+  deviceId: string;
+  deviceKey: string;
+  lastSequence: number;
+  status: "active" | "revoked";
 };
 
 function formatAmount(value: number | string, currencyCode: string) {
@@ -30,14 +47,45 @@ function formatQuantity(value: number | string) {
     : String(value);
 }
 
+function parseInventorySnapshot(value: unknown): InventoryItem[] {
+  if (!Array.isArray(value)) {
+    throw new Error("The encrypted inventory snapshot has an invalid shape.");
+  }
+
+  return value.map((item) => {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.product_id !== "string" ||
+      typeof item.sku !== "string" ||
+      typeof item.name !== "string" ||
+      !["number", "string"].includes(typeof item.unit_price) ||
+      !["number", "string"].includes(typeof item.quantity_on_hand)
+    ) {
+      throw new Error("The encrypted inventory snapshot contains an invalid item.");
+    }
+    return {
+      product_id: item.product_id,
+      sku: item.sku,
+      name: item.name,
+      unit_price: item.unit_price,
+      quantity_on_hand: item.quantity_on_hand,
+    };
+  });
+}
+
 export function BranchCatalog({
   client,
+  localVault,
+  userId,
   tenantId,
   branchId,
   currencyCode,
   role,
 }: {
   client: SupabaseClient;
+  localVault: EncryptedSessionStorage;
+  userId: string;
   tenantId: string;
   branchId: string;
   currencyCode: string;
@@ -48,33 +96,194 @@ export function BranchCatalog({
     "loading",
   );
   const [loadError, setLoadError] = useState("");
+  const [cacheWarning, setCacheWarning] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
   const [creatingProduct, setCreatingProduct] = useState(false);
   const [productError, setProductError] = useState("");
   const [productMessage, setProductMessage] = useState("");
   const [adjustingProduct, setAdjustingProduct] = useState<string | null>(null);
   const [adjustmentError, setAdjustmentError] = useState("");
+  const [adjustmentMessage, setAdjustmentMessage] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [syncMessage, setSyncMessage] = useState("");
+  const [deviceError, setDeviceError] = useState("");
+  const [deviceRegistration, setDeviceRegistration] =
+    useState<BrowserDeviceRegistration | null>(null);
+  const handledConflictIds = useRef(new Set<string>());
   const [priceProduct, setPriceProduct] = useState<string | null>(null);
   const [priceError, setPriceError] = useState("");
   const [priceMessage, setPriceMessage] = useState("");
   const isOnline = useNetworkStatus();
+  const offlineStore = useMemo(
+    () => new EncryptedOfflineStore({ vault: localVault }),
+    [localVault],
+  );
+  const scope = useMemo(
+    () => ({
+      tenantId,
+      branchId,
+      deviceId: localVault.deviceId,
+    }),
+    [branchId, localVault.deviceId, tenantId],
+  );
+  const lockManager =
+    typeof navigator === "undefined" ? undefined : navigator.locks;
+  const currentDeviceRegistration =
+    deviceRegistration?.userId === userId &&
+    deviceRegistration.tenantId === tenantId &&
+    deviceRegistration.branchId === branchId
+      ? deviceRegistration
+      : null;
+  const outbox = useMemo(() => {
+    if (!currentDeviceRegistration) return null;
+    return new StockAdjustmentOutbox({
+      store: offlineStore,
+      scope,
+      deviceId: currentDeviceRegistration.deviceId,
+      lastServerSequence: currentDeviceRegistration.lastSequence,
+      lockManager,
+    });
+  }, [currentDeviceRegistration, lockManager, offlineStore, scope]);
   const canManageProducts = ["owner", "admin", "manager", "stock_clerk"].includes(
     role,
   );
   const canManagePrices = ["owner", "admin", "manager"].includes(role);
   const canWrite = isOnline && loadState === "ready";
+  const canAdjustStock =
+    loadState === "ready" &&
+    currentDeviceRegistration?.status !== "revoked" &&
+    (isOnline || (outbox !== null && lockManager !== undefined));
+
+  useEffect(() => {
+    let active = true;
+    setDeviceError("");
+
+    async function prepareDevice() {
+      try {
+        if (!navigator.locks) {
+          const cached = getCachedDeviceRegistration(userId, tenantId, branchId);
+          if (!active) return;
+          setDeviceRegistration(
+            cached ? { ...cached, userId, tenantId, branchId } : null,
+          );
+          setDeviceError(
+            cached
+              ? "Cross-tab locking is unavailable; queued adjustments can be viewed, but stock writes and sync are disabled."
+              : "Cross-tab locking is unavailable; this browser cannot safely register or sync stock adjustments.",
+          );
+          return;
+        }
+
+        if (!navigator.onLine) {
+          const cached = getCachedDeviceRegistration(userId, tenantId, branchId);
+          if (!active) return;
+          setDeviceRegistration(
+            cached ? { ...cached, userId, tenantId, branchId } : null,
+          );
+          if (!cached) {
+            setDeviceError(
+              "Connect while online once to register this device before queuing stock adjustments.",
+            );
+          } else if (cached.status === "revoked") {
+            setDeviceError(
+              "This sync device is revoked. Its encrypted queued adjustments are preserved, but new stock changes are disabled.",
+            );
+          }
+          return;
+        }
+
+        const registration = await ensureRegisteredDevice(
+          client,
+          userId,
+          tenantId,
+          branchId,
+        );
+        if (active) {
+          setDeviceRegistration({
+            ...registration,
+            userId,
+            tenantId,
+            branchId,
+          });
+          if (registration.status === "revoked") {
+            setDeviceError(
+              "This sync device has been revoked. Its encrypted queued adjustments are preserved and cannot be sent from this device.",
+            );
+          }
+        }
+      } catch (error) {
+        if (!active) return;
+        setDeviceError(
+          error instanceof Error
+            ? error.message
+            : "Unable to register this device for stock synchronization.",
+        );
+      }
+    }
+
+    void prepareDevice();
+    return () => {
+      active = false;
+    };
+  }, [branchId, client, isOnline, tenantId, userId]);
+
+  async function applyPendingAdjustments(items: InventoryItem[]) {
+    if (!outbox) return items;
+    const pending = (await outbox.list()).filter(
+      (event) => event.status === "pending",
+    );
+    const deltas = new Map<string, number>();
+    for (const event of pending) {
+      deltas.set(
+        event.productId,
+        (deltas.get(event.productId) ?? 0) + event.quantityDelta,
+      );
+    }
+    return items.map((item) => ({
+      ...item,
+      quantity_on_hand:
+        Number(item.quantity_on_hand) + (deltas.get(item.product_id) ?? 0),
+    }));
+  }
 
   useEffect(() => {
     let active = true;
     setLoadState("loading");
     setLoadError("");
+    setCacheWarning("");
+
+    async function loadCachedInventory() {
+      const cached = await offlineStore.get(
+        scope,
+        "branch-inventory",
+        "current",
+      );
+      if (cached === null) {
+        throw new Error(
+          "No encrypted inventory snapshot is available. Connect and load this branch first.",
+        );
+      }
+      const items = await applyPendingAdjustments(
+        parseInventorySnapshot(cached),
+      );
+      if (!active) return;
+      setInventory(items);
+      setLoadState("ready");
+    }
 
     async function loadInventory() {
       if (!navigator.onLine) {
-        setLoadError(
-          "You’re offline. Branch inventory is not saved locally; reconnect to load it.",
-        );
-        setLoadState("error");
+        try {
+          await loadCachedInventory();
+        } catch (error) {
+          if (!active) return;
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "Unable to open the encrypted inventory snapshot.",
+          );
+          setLoadState("error");
+        }
         return;
       }
 
@@ -86,18 +295,44 @@ export function BranchCatalog({
 
         if (error) throw new Error(error.message);
         if (!active) return;
-        setInventory((data ?? []) as InventoryItem[]);
+        const items = parseInventorySnapshot(data ?? []);
+        const visibleItems = await applyPendingAdjustments(items);
+        if (!active) return;
+        setInventory(visibleItems);
         setLoadState("ready");
+        try {
+          await offlineStore.put(scope, "branch-inventory", "current", items);
+        } catch (cacheError) {
+          if (active) {
+            setCacheWarning(
+              cacheError instanceof Error
+                ? `Live inventory loaded, but encrypted offline storage failed: ${cacheError.message}`
+                : "Live inventory loaded, but encrypted offline storage failed.",
+            );
+          }
+        }
       } catch (error) {
         if (!active) return;
-        setLoadError(
-          !navigator.onLine
-            ? "You’re offline. Branch inventory is not saved locally; reconnect to load it."
-            : error instanceof Error
+        if (!navigator.onLine) {
+          try {
+            await loadCachedInventory();
+          } catch (cacheError) {
+            if (!active) return;
+            setLoadError(
+              cacheError instanceof Error
+                ? cacheError.message
+                : "Unable to open the encrypted inventory snapshot.",
+            );
+            setLoadState("error");
+          }
+        } else {
+          setLoadError(
+            error instanceof Error
               ? error.message
               : "Unable to load branch inventory.",
-        );
-        setLoadState("error");
+          );
+          setLoadState("error");
+        }
       }
     }
 
@@ -105,7 +340,53 @@ export function BranchCatalog({
     return () => {
       active = false;
     };
-  }, [branchId, client, reloadCount, tenantId]);
+  }, [branchId, client, offlineStore, outbox, reloadCount, scope, tenantId]);
+
+  useEffect(() => {
+    if (!isOnline || !outbox || !lockManager || loadState !== "ready") return;
+    const pendingOutbox = outbox;
+    let active = true;
+
+    async function synchronizePending() {
+      try {
+        const pending = await pendingOutbox.list();
+        if (!active || pending.length === 0) return;
+        const result = await pendingOutbox.synchronize(
+          client,
+          () => navigator.onLine,
+        );
+        if (!active) return;
+        if (result.conflict) {
+          setSyncError(
+            `Stock adjustment ${result.conflict.eventId} needs conflict review. It remains safely encrypted on this device.`,
+          );
+          if (!handledConflictIds.current.has(result.conflict.eventId)) {
+            handledConflictIds.current.add(result.conflict.eventId);
+            setReloadCount((count) => count + 1);
+          }
+        } else if (result.synced > 0) {
+          setAdjustmentError("");
+          setSyncError("");
+          setSyncMessage(
+            `${result.synced} queued stock adjustment${result.synced === 1 ? "" : "s"} synced.`,
+          );
+          setReloadCount((count) => count + 1);
+        }
+      } catch (error) {
+        if (!active) return;
+        setSyncError(
+          `Pending stock adjustments remain encrypted on this device. ${
+            error instanceof Error ? error.message : "Synchronization failed."
+          }`,
+        );
+      }
+    }
+
+    void synchronizePending();
+    return () => {
+      active = false;
+    };
+  }, [client, isOnline, loadState, lockManager, outbox]);
 
   async function createProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -157,8 +438,13 @@ export function BranchCatalog({
   ) {
     event.preventDefault();
     setAdjustmentError("");
-    if (!canWrite) {
-      setAdjustmentError("Reconnect and load live inventory before making changes.");
+    setAdjustmentMessage("");
+    setSyncError("");
+    setSyncMessage("");
+    if (!canAdjustStock) {
+      setAdjustmentError(
+        "Connect and register this device before queuing stock adjustments.",
+      );
       return;
     }
 
@@ -167,13 +453,94 @@ export function BranchCatalog({
     const quantityDelta = Number(formData.get("quantity-delta"));
     const reason = String(formData.get("reason") ?? "");
 
-    if (!Number.isFinite(quantityDelta) || quantityDelta === 0) {
-      setAdjustmentError("Enter a non-zero stock change.");
+    if (
+      !Number.isFinite(quantityDelta) ||
+      quantityDelta === 0 ||
+      Math.abs(quantityDelta) > 99999999999.999 ||
+      Math.round(quantityDelta * 1000) / 1000 !== quantityDelta
+    ) {
+      setAdjustmentError(
+        "Enter a non-zero stock change within the supported range and with at most three decimals.",
+      );
       return;
+    }
+    if (!["opening_balance", "receipt", "correction", "damage", "return"].includes(reason)) {
+      setAdjustmentError("Choose a supported stock adjustment reason.");
+      return;
+    }
+    if (!isOnline) {
+      const item = inventory.find((entry) => entry.product_id === productId);
+      if (!item) {
+        setAdjustmentError("The selected product is no longer available.");
+        return;
+      }
+      if (Number(item.quantity_on_hand) + quantityDelta < 0) {
+        setAdjustmentError("Stock cannot be reduced below zero.");
+        return;
+      }
     }
 
     setAdjustingProduct(productId);
+    let queued = false;
     try {
+      if (outbox && lockManager) {
+        const event = await outbox.enqueue({
+          productId,
+          quantityDelta,
+          reason,
+        });
+        queued = true;
+        form.reset();
+
+        if (!isOnline) {
+          const item = inventory.find((entry) => entry.product_id === productId);
+          if (!item) {
+            throw new Error("The selected product is no longer available.");
+          }
+          const nextQuantity = Number(item.quantity_on_hand) + quantityDelta;
+          setInventory((current) =>
+            current.map((entry) =>
+              entry.product_id === productId
+                ? { ...entry, quantity_on_hand: nextQuantity }
+                : entry,
+            ),
+          );
+          setAdjustmentMessage(
+            `Adjustment ${event.eventId} is encrypted and queued for sync when online.`,
+          );
+          return;
+        }
+
+        const result = await outbox.synchronize(
+          client,
+          () => navigator.onLine,
+        );
+        if (result.conflict) {
+          handledConflictIds.current.add(result.conflict.eventId);
+          setSyncError(
+            `Stock adjustment ${event.eventId} conflicts with server state and remains encrypted on this device.`,
+          );
+          setAdjustmentError(
+            `Adjustment ${event.eventId} was not accepted (${result.conflict.conflictType ?? "server conflict"}). The encrypted conflict is retained for review.`,
+          );
+          setReloadCount((count) => count + 1);
+        } else if (result.synced > 0) {
+          setAdjustmentMessage("Stock adjustment synced.");
+          setSyncMessage("Stock adjustment synced.");
+          setReloadCount((count) => count + 1);
+        } else {
+          setAdjustmentMessage(
+            `Adjustment ${event.eventId} is encrypted and queued for sync.`,
+          );
+        }
+        return;
+      }
+
+      if (!isOnline) {
+        throw new Error(
+          "Offline stock adjustments require a registered sync device and cross-tab locking.",
+        );
+      }
       const { error } = await client.rpc("adjust_stock", {
         p_event_id: crypto.randomUUID(),
         p_tenant_id: tenantId,
@@ -185,13 +552,25 @@ export function BranchCatalog({
 
       if (error) throw new Error(error.message);
       form.reset();
+      setAdjustmentMessage("Stock adjustment saved.");
       setReloadCount((count) => count + 1);
     } catch (error) {
       setAdjustmentError(
-        error instanceof Error
-          ? error.message
-          : "Unable to adjust stock. Refresh inventory before trying again.",
+        queued
+          ? `Adjustment is encrypted and remains queued for synchronization. ${
+              error instanceof Error ? error.message : "Synchronization failed."
+            }`
+          : error instanceof Error
+            ? error.message
+            : "Unable to adjust stock. Refresh inventory before trying again.",
       );
+      if (queued) {
+        setSyncError(
+          `Adjustment remains encrypted and queued. ${
+            error instanceof Error ? error.message : "Synchronization failed."
+          }`,
+        );
+      }
       setReloadCount((count) => count + 1);
     } finally {
       setAdjustingProduct(null);
@@ -258,9 +637,27 @@ export function BranchCatalog({
       {!isOnline && (
         <p className="offline-data-note" role="status">
           {inventory.length > 0
-            ? "Offline: showing inventory already loaded in this tab. It may be stale; changes are disabled."
-            : "Offline: inventory is not saved locally and cannot be loaded."}
+            ? currentDeviceRegistration?.status === "revoked"
+              ? "Offline: this device was revoked. Its encrypted queued adjustments are preserved, but new stock changes are disabled."
+              : outbox && lockManager
+              ? "Offline: showing the encrypted inventory snapshot. Stock adjustments are queued locally and will sync when reconnected."
+              : outbox
+                ? "Offline: showing the encrypted inventory snapshot and saved adjustments. This browser cannot safely queue or sync further stock changes."
+                : "Offline: showing the encrypted inventory snapshot for this branch. It may be stale; stock changes are disabled."
+            : "Offline: no encrypted inventory snapshot is available for this branch."}
         </p>
+      )}
+      {deviceError && (
+        <p className="auth-error" role="alert">{deviceError}</p>
+      )}
+      {syncError && (
+        <p className="auth-error" role="alert">{syncError}</p>
+      )}
+      {syncMessage && (
+        <p className="auth-message" role="status">{syncMessage}</p>
+      )}
+      {cacheWarning && (
+        <p className="offline-data-note" role="status">{cacheWarning}</p>
       )}
 
       {canManageProducts && (
@@ -380,7 +777,7 @@ export function BranchCatalog({
                     </label>
                     <input
                       id={`stock-delta-${item.product_id}`}
-                      disabled={!canWrite}
+                      disabled={!canAdjustStock}
                       name="quantity-delta"
                       required
                       step="0.001"
@@ -389,7 +786,7 @@ export function BranchCatalog({
                     <label htmlFor={`stock-reason-${item.product_id}`}>Reason</label>
                     <select
                       className="catalog-select"
-                      disabled={!canWrite}
+                      disabled={!canAdjustStock}
                       id={`stock-reason-${item.product_id}`}
                       name="reason"
                       required
@@ -403,9 +800,12 @@ export function BranchCatalog({
                     {adjustmentError && (
                       <p className="auth-error" role="alert">{adjustmentError}</p>
                     )}
+                    {adjustmentMessage && (
+                      <p className="auth-message" role="status">{adjustmentMessage}</p>
+                    )}
                     <button
                       className="auth-button"
-                      disabled={adjustingProduct !== null || !canWrite}
+                      disabled={adjustingProduct !== null || !canAdjustStock}
                       type="submit"
                     >
                       {adjustingProduct === item.product_id

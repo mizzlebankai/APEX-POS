@@ -237,7 +237,7 @@ specification before implementation.
   browser storage for now. The intended offline-session rule for a future
   cached workspace is until explicit sign-out, with no timed expiry. Offline
   business writes remain disabled.
-- **M2 first slice:** Added a production service worker that caches only the
+- **M2 first slice (historical):** Added a production service worker that caches only the
   static app shell and same-origin assets, plus explicit online/offline status.
   When connectivity drops, already-rendered branch data remains in memory for
   the current tab and write controls are disabled. Tenant, branch, catalog, and
@@ -246,7 +246,7 @@ specification before implementation.
 - **M2 shell validation:** The production build passes. A browser check confirmed
   the cached shell and its static assets load after network requests are blocked;
   the cache contains no tenant or branch data.
-- **M2 server foundation:** Added an active-device-aware stock adjustment RPC
+- **M2 server foundation (before client wiring):** Added an active-device-aware stock adjustment RPC
   with monotonically increasing per-device sequence numbers, idempotent event
   retries, and rejection of revoked, out-of-order, or foreign-user device
   submissions. No business data is persisted in the browser, and the web UI
@@ -258,7 +258,79 @@ specification before implementation.
 - **M2 server validation:** GitHub Actions run #23 passed the workspace build,
   local migration application, and integration tests for ordering, idempotent
   retries, device ownership/revocation, conflict logging, and tenant visibility.
-- **Next:** Add event handlers for sales and other domain events as their
-  server-side models are implemented. Keep IndexedDB snapshots and the durable
-  client outbox deferred until the local-data protection model is chosen; M3
-  remains offline-first.
+- **M2 local-data protection model:** Use a random AES-256-GCM data key,
+  wrapped by a key derived from a separate, high-entropy offline passphrase
+  using PBKDF2-HMAC-SHA-256 (600,000 iterations). Authenticate tenant, branch,
+  device, record type, and record ID as additional data. The data key remains
+  non-extractable and in memory only while unlocked. A forgotten passphrase
+  cannot recover local data; this protects stored ciphertext, not an active
+  session, same-origin XSS, or a compromised browser profile.
+- **M2 vault and auth integration:** Added AES-GCM envelope encryption and an
+  encrypted Supabase Auth storage adapter. The app requires passphrase setup or
+  unlock before creating the Supabase client, migrates the prior default
+  Supabase session key after successful unlock, and releases the in-memory key
+  on explicit sign-out. The passphrase is device-scoped for Auth; business
+  record encryption remains scoped to tenant, branch, device, and record
+  identity.
+- **M2 sign-in navigation:** Added distinct email magic-link and device
+  passphrase options. The email link verifies the Supabase account; the
+  passphrase only unlocks the encrypted session on this device. Email-link
+  requests do not persist a session, and callback handling waits until the
+  vault is set up or unlocked. Passphrase fields have an explicit show/hide
+  control.
+- **M2 encrypted snapshots:** Workspace, branch-inventory, and branch-overview
+  snapshots are stored in IndexedDB with tenant, branch, device, record-type,
+  and record-ID authenticated encryption. Offline snapshot views are read-only
+  except for stock adjustments queued through the dedicated outbox.
+- **M2 stock outbox:** A web device is registered per user, tenant, and branch.
+  Stock events and their sequence metadata are encrypted and written together
+  in an IndexedDB transaction. Web Locks serialize sequence assignment and sync
+  across tabs. Accepted events are removed; RPC errors remain retryable and
+  conflicts remain encrypted, visible, and block later events on that device.
+  Other catalog changes remain online-only. Revoked devices are surfaced
+  without silently replacing their mapping or deleting pending work.
+- **M2 Sync Centre:** Added branch-level pending, syncing, failed/retryable,
+  conflict, and recent-history views with diagnostics and retry. Tenant owners,
+  admins, and managers can requeue an unapplied conflict under a new event ID
+  or discard it after confirmation. A server RPC records the decision
+  idempotently in the conflict row and audit ledger; later pending events are
+  re-sequenced atomically with the local resolution.
+- **M2 passphrase reset warning:** Reset deletes the key needed to decrypt
+  cached snapshots and pending events. After explicit confirmation, the app
+  first purges encrypted records for this local device and then resets the key;
+  if the purge fails, reset is aborted. The confirmation states that pending
+  work will be lost and cannot be synced.
+- **M2 validation:** The user reports signing in and completing browser
+  validation of the current workflow, including the encrypted snapshot/outbox
+  implementation. Automated sync tests cover encrypted persistence, conflict
+  handling, retry safety, and a simulated restart with a 72-hour-aged queue.
+  The web build passes with the existing >500 kB chunk warning.
+- **M2 production schema deployment:** Migrations `20261231000003` through
+  `20261231000006` were applied to the connected Supabase production project
+  through the CLI. The remote migration ledger and read-only checks for the
+  device sequence column, sync/resolution RPCs, recovery table, and recovery RPC
+  confirm the deployment.
+- **M2 revoked-device recovery:** Added an audited, idempotent replacement
+  registration. The client reconciles pending event IDs against the branch
+  stock ledger before moving only unapplied events to the replacement device;
+  unresolved conflicts block recovery. Migration `20261231000006` is applied
+  and the remote migration ledger, recovery table, and RPC are verified.
+- **M2 remaining acceptance gate:** A deterministic test simulates an app
+  restart with a 72-hour-aged encrypted queue and proves that it remains
+  syncable. A real 72-hour offline/app-kill drill on the target browser/device
+  is still required before declaring M2 accepted. Run Supabase migrations and
+  RLS integration tests in GitHub Actions on its ephemeral Supabase stack;
+  local Docker/Podman is not required.
+- **M3 first slice:** Added a branch-scoped cash checkout UI and an atomic
+  `complete_sale` RPC. The server prices active catalog items, validates cash
+  allocations, locks stock by product, writes immutable sale/payment snapshots
+  and negative stock movements, audits completion, and supports same-payload
+  idempotent retries. The web checkout remains online-only; offline sale sync,
+  split/non-cash payments, discounts, and receipt handling are not implemented.
+  Migration and RLS integration coverage are added but await execution in CI.
+  The Supabase CLI dry run confirms `20261231000007_cash_sales.sql` is the only
+  pending production migration; it has not been applied.
+- **Next:** Push the current changes to trigger the GitHub Actions migration,
+  build, and RLS checks; apply the production migration after CI succeeds.
+  Complete the real 72-hour offline/app-kill drill before marking M2 accepted
+  or starting M3 offline sale sync.

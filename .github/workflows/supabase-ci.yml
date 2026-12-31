@@ -28,6 +28,9 @@ jobs:
       - name: Build web workspace
         run: npm run build
 
+      - name: Test encrypted sync vault
+        run: npm run test:sync
+
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v1
         with:
