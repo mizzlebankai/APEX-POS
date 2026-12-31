@@ -1,0 +1,191 @@
+# APEX POS Delivery Plan
+
+## Objective
+
+Deliver APEX POS as a multi-tenant, branch-aware point-of-sale and business
+operations platform. Build a shared core with configurable industry profiles,
+offline-first transactions, auditable financial and stock ledgers, and desktop
+and web clients. Release 1 certifies core POS, Retail/Supermarket, and Simple
+Stock Mode; specialist profiles remain staged behind the launch matrix.
+
+## Delivery principles
+
+- Commit sales and stock movements atomically; preserve completed financial
+  records through reversals and adjustments rather than mutation or deletion.
+- Treat local data and the durable outbox as authoritative while offline.
+  Expose sync, verification, conflict, and failure states in the UI.
+- Enforce tenant and branch scope in the database and API, not only in the UI.
+- Keep shared core behavior profile-independent; use feature flags and extension
+  data for industry workflows.
+- Include offline behavior, audit events where applicable, defined UI states,
+  tests, and documentation in each feature's definition of done.
+
+## Work plan
+
+### M0 — Foundation and decisions
+
+- Confirm Release 1 scope and profile launch matrix.
+- Resolve the immediate decisions below and record architecture decision
+  records (ADRs).
+- Freeze light/dark design tokens, logo lockups, app icon, and receipt mark.
+- Define offline parity, sync conflict handling, device revocation, payment
+  adapter, and tenant-isolation approaches.
+- Select target printer/scanner hardware and document integration assumptions.
+
+**Gate:** Stakeholders approve scope, design tokens, ADRs, and hardware shortlist.
+
+### M1 — Core data, authentication, and isolation
+
+- Establish repository structure for desktop, web, API, shared UI, sync, and
+  stock-ledger packages.
+- Implement tenant, branch, user, role/permission, device, product, variant,
+  and barcode models.
+- Add database-level tenant isolation and branch-scoped authorization.
+- Add device registration/revocation and append-only audit events.
+- Define the stock movement schema and initial migration strategy.
+
+**Gate:** Security review passes; tenant isolation and branch-scope tests pass.
+
+### M2 — Offline engine and synchronization
+
+- Implement local persistence (SQLite for desktop; IndexedDB for web scope
+  approved in M0) and atomic mutation-plus-outbox writes.
+- Implement globally unique event IDs, idempotent API ingestion, ordering,
+  retries, conflict registry, and revoked-device rejection.
+- Build Sync Centre states and actions: pending, syncing, synced, conflict,
+  failed, retry, and diagnostics.
+- Preserve pending data across restart, app termination, and connectivity loss.
+
+**Gate:** Demonstrate 72 hours offline, duplicate retry safety, app-kill recovery,
+and blocked sync from a revoked device.
+
+### M3 — Checkout, payments, and receipts
+
+- Build the dedicated POS checkout: barcode input, product lookup, cart,
+  discounts/overrides with permissions, held sales, and customer/order notes.
+- Implement cash, split payment, and the first Mobile Money provider sandbox
+  adapter; validate payment allocations against the sale total.
+- Add cash sessions and payment verification states, including offline claims.
+- Add receipt preview, printing, retry, and reprint without coupling print
+  success to sale completion.
+- Support configurable barcode quantity behavior and safe unknown-barcode
+  lookup or authorized product creation.
+
+**Gate:** Cash and split sales commit offline in under 300 ms; common scan-to-
+receipt checkout completes in 10 seconds or less; print failure never reverses
+a committed sale.
+
+### M4 — Stock, purchasing, and expenses
+
+- Implement immutable stock movements and branch/product balance projections.
+- Add stocktakes, authorized adjustments, low-stock alerts, and configurable
+  insufficient-stock handling.
+- Add two-phase branch transfers with discrepancy resolution.
+- Add suppliers, purchase orders, partial receiving, cost capture, and COGS
+  updates.
+- Add expenses, cash management, and reconciliation support.
+
+**Gate:** Ledger balances equal the sum of movements; transfer discrepancy
+workflow and COGS feed are verified; offline stock conflicts are surfaced for
+authorized resolution.
+
+### M5 — Dashboard, reports, and launch profiles
+
+- Build dashboard KPIs, attention items, charts, and recent activity with
+  branch/date filters and explicit offline freshness/scope labels.
+- Add permission-aware reports and exports with metric definitions.
+- Certify Retail/Supermarket workflows and Simple Stock Mode using the shared
+  stock engine.
+- Verify upgrading from Simple Stock Mode to full POS requires no data migration.
+- Beta the first specialist profile only after the core release scope is stable.
+
+**Gate:** KPI definitions are approved, profile acceptance tests pass, and
+stock-only upgrade behavior is verified.
+
+### M6 — Hardening, pilot, and launch
+
+- Tune performance and complete WCAG 2.2 AA accessibility review.
+- Run backup/restore and offline/sync chaos exercises; test documented conflict
+  scenarios and device revocation.
+- Publish supported printer/scanner compatibility and operational runbooks.
+- Pilot at a branch, resolve launch blockers, and complete go/no-go review.
+
+**Gate:** Pilot sign-off, restore drill, incident drill, and launch checklist
+complete.
+
+## Immediate decisions to resolve in M0
+
+1. Web/PWA offline depth at launch versus desktop parity.
+2. Mobile checkout scope at launch; confirm tablet checkout expectations.
+3. Mobile Money provider certification order.
+4. Default printer models and barcode scanner suffix configuration.
+5. Electron local database encryption and key management.
+6. Specialist profile certification order after Retail.
+7. Offline device revocation grace period and local session expiry behavior.
+8. Launch-market currency, tax, and rounding rules.
+
+## Cross-cutting acceptance criteria
+
+- **Durability:** A sale commits locally in under 300 ms, survives app
+  termination, and remains in the pending queue until synchronized.
+- **Idempotency:** Repeated sync retries create no duplicate sales, payments,
+  or stock movements.
+- **Financial integrity:** Split allocations reconcile to the sale; refunds do
+  not mutate the original sale; incomplete cost data is labeled as an estimate.
+- **Stock integrity:** Balances derive from ledger movements; oversell and
+  transfer discrepancies are explicit, never silently overwritten.
+- **Security:** Tenant and branch isolation pass at database and API layers;
+  revoked devices cannot sync.
+- **Accessibility:** Keyboard navigation, visible focus, screen-reader labels,
+  sufficient contrast, and appropriate touch targets are verified.
+- **Operational clarity:** The UI distinguishes local, pending, syncing,
+  synced, pending verification, conflict, and failed states.
+
+## Initial execution sequence
+
+1. Approve M0 decisions and close design/architecture actions for tokens,
+   branding, offline scope, conflict handling, and device policy.
+2. Establish the monorepo packages and begin M1 schema/auth work while design
+   assets and component states are finalized.
+3. Keep specialist modules and mobile checkout parity out of Release 1 until
+   the corresponding M0 scope decisions and core acceptance gates are met.
+
+## Delivery tracking
+
+Track each implementation item against its milestone, owner, acceptance gate,
+and status. Log approved scope or design changes here and update the affected
+specification before implementation.
+
+## Status at first implementation checkpoint
+
+- **Done:** Created the React/TypeScript/Vite application foundation, responsive
+  Material 3 Expressive-inspired APEX visual system, provided-logo placement,
+  and dashboard UI preview.
+- **Not implemented yet:** Authentication, persistent business data, checkout,
+  inventory ledger, APIs, offline storage/sync, or payment integrations. The
+  dashboard uses illustrative sample values and clearly indicates that no live
+  data is connected.
+- **Provisional M0 defaults:** Use Supabase Auth/PostgreSQL with RLS as the
+  database boundary; use Express for business and sync APIs. Currency and
+  timezone are tenant-configured, not hardcoded. Target desktop full offline
+  capability; initially limit web offline work to the app shell and assigned-
+  branch cache until checkout parity is tested.
+  Prioritize Retail and Simple Stock Mode; keep payment and hardware vendors
+  behind adapters. On server contact, revoked devices must be denied and
+  pending local data preserved; do not impose an arbitrary grace duration.
+- **Still requiring product input:** Launch market, first Mobile Money provider,
+  supported printer/scanner models, exact local DB encryption/key-management
+  approach, and device offline-session expiry.
+- **M1 in progress:** Added a Supabase migration for tenant/branch membership,
+  device registration/revocation, products/variants/barcodes, append-only audit
+  and stock movement tables, role checks, and RLS policies; added a
+  passwordless email sign-in boundary that activates when Supabase environment
+  variables are configured. Added a Supabase CLI config and GitHub Actions
+  workflow that starts a test stack and checks tenant/branch isolation,
+  device-revocation permissions, and audit immutability.
+- **Validation limitation:** The frontend build and RLS test script syntax pass.
+  This workspace has no Docker, Supabase CLI, Postgres, or GitHub remote, so the
+  migration and GitHub workflow have not run yet.
+- **Next:** Connect this workspace to the intended GitHub repository so the
+  workflow can run there; configure local Supabase URL/anon key only when a
+  hosted project is selected, then add authenticated tenant onboarding.
