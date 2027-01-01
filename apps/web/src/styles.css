@@ -75,8 +75,8 @@ kbd { padding: 3px 6px; border: 1px solid rgb(255 255 255 / 16%); border-radius:
 .icon-button { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 12px; color: #63748a; background: transparent; cursor: pointer; }
 .icon-button:hover { background: #edf3f8; }
 .notification-button { font-size: 0; }
-.notification-button::before { content: ""; width: 15px; height: 17px; border: 1.7px solid currentColor; border-radius: 8px 8px 5px 5px; }
-.notification-button::after { content: ""; position: absolute; bottom: 8px; width: 5px; height: 2px; border-radius: 2px; background: currentColor; }
+.bootstrap-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; line-height: 1; }
+.notification-button .bootstrap-icon { line-height: 1; }
 .notification-dot { position: absolute; z-index: 1; top: 7px; right: 7px; width: 6px; height: 6px; border: 1px solid #fff; border-radius: 50%; background: #f16d5d; }
 .mobile-menu { display: none; }
 .page-content { max-width: 1520px; margin: 0 auto; padding: 31px 38px 23px; }
@@ -314,7 +314,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .workspace-role-label { color: #91a8c1; font-size: 9px; text-transform: capitalize; }
 .workspace-nav-icon { width: 18px; flex: 0 0 18px; color: #9eb4cc; font-size: 17px; text-align: center; }
 .nav-item-disabled { cursor: not-allowed; opacity: .48; }
-.workspace-signout { width: 100%; min-height: 38px; margin-top: 8px; padding: 0 10px; color: #bed0e3; border: 1px solid rgb(255 255 255 / 10%); border-radius: 12px; background: rgb(255 255 255 / 4%); font-size: 10px; font-weight: 600; text-align: left; cursor: pointer; }
+.workspace-signout { width: 100%; min-height: 38px; margin-top: 8px; padding: 0 10px; display: flex; align-items: center; gap: 8px; color: #bed0e3; border: 1px solid rgb(255 255 255 / 10%); border-radius: 12px; background: rgb(255 255 255 / 4%); font-size: 10px; font-weight: 600; text-align: left; cursor: pointer; }
 .workspace-signout:hover { color: #fff; background: rgb(255 255 255 / 9%); }
 .workspace-content .welcome-row { margin-bottom: 18px; }
 .workspace-content .welcome-subtitle { max-width: 620px; line-height: 1.6; }
@@ -611,6 +611,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .m6-list-row > div { display: grid; gap: 3px; }
 .m6-list-row strong { color: #344c65; font-size: 10px; }
 .m6-list-row small, .m6-list-row span { color: #8b99a9; font-size: 9px; }
+.m6-go-eligibility { border-left: 4px solid #d99032; background: #fffaf2; }
+.m6-go-ready { border-left-color: #087c67; background: #f3fbf8; }
+.m6-go-eligibility p { margin: 0; color: #74849a; font-size: 10px; line-height: 1.5; }
+.m6-go-eligibility ul { display: grid; gap: 7px; margin: 4px 0 0; padding: 0; list-style: none; }
+.m6-go-eligibility li { position: relative; padding-left: 18px; color: #82421f; font-size: 10px; }
+.m6-go-eligibility li::before { content: ""; position: absolute; left: 2px; top: 3px; width: 8px; height: 8px; border: 1px solid #d99032; border-radius: 50%; }
+.m6-go-eligibility li.m6-prerequisite-passed { color: #087c67; }
+.m6-go-eligibility li.m6-prerequisite-passed::before { border-color: #087c67; background: #087c67; box-shadow: inset 0 0 0 2px #fff; }
 @media (max-width: 760px) {
   .m4-grid, .m4-form-grid { grid-template-columns: 1fr; }
   .m6-grid { grid-template-columns: 1fr; }

@@ -36,6 +36,8 @@
 3. Record the pilot sign-off with signer name and role.
 4. Record passed evidence for every M6 gate.
 5. Set Go only after all five gate statuses are passed.
+6. Before Go, confirm passed evidence for all five gates, a Go pilot
+   sign-off, and passed printer, scanner, and tablet compatibility records.
 
 # Supported compatibility matrix
 

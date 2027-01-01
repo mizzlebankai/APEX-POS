@@ -282,6 +282,28 @@ export function M6Launch({
     go_no_go: "pending",
     notes: "",
   };
+  const passedGates = [
+    "backup_restore",
+    "offline_sync_chaos",
+    "accessibility",
+    "incident_drill",
+    "pilot",
+  ] as const;
+  const passedGateEvidence = passedGates.every((gate) =>
+    gateEvidence.some((item) => item.gate === gate && item.status === "passed"),
+  );
+  const passedPilotSignoff = signoffs.some((item) => item.outcome === "go");
+  const passedHardware = ["printer", "scanner", "tablet"].every((category) =>
+    hardware.some((item) => item.category === category && item.status === "passed"),
+  );
+  const launchGatesPassed = passedGates.every(
+    (gate) => defaultReadiness[gate] === "passed",
+  );
+  const canGo =
+    launchGatesPassed &&
+    passedGateEvidence &&
+    passedPilotSignoff &&
+    passedHardware;
 
   return (
     <section className="m6-launch" aria-label="Launch readiness">
@@ -310,6 +332,29 @@ export function M6Launch({
         <div className="auth-loading" role="status">Loading readiness…</div>
       ) : (
         <div className="m6-grid">
+          <div className={`m6-panel m6-go-eligibility ${canGo ? "m6-go-ready" : ""}`}>
+            <h3>Go eligibility</h3>
+            <p>
+              {canGo
+                ? "Every launch prerequisite is recorded."
+                : "Go remains blocked until the remaining prerequisites are passed."}
+            </p>
+            <ul>
+              <li className={launchGatesPassed ? "m6-prerequisite-passed" : ""}>
+                Five launch gates passed
+              </li>
+              <li className={passedGateEvidence ? "m6-prerequisite-passed" : ""}>
+                Passed evidence for every gate
+              </li>
+              <li className={passedPilotSignoff ? "m6-prerequisite-passed" : ""}>
+                Go pilot sign-off
+              </li>
+              <li className={passedHardware ? "m6-prerequisite-passed" : ""}>
+                Printer, scanner, and tablet passed
+              </li>
+            </ul>
+          </div>
+
           <form className="m6-panel" onSubmit={saveReadiness}>
             <h3>Launch gates</h3>
             {([
@@ -337,7 +382,9 @@ export function M6Launch({
               Go / no-go
               <select name="go_no_go" defaultValue={defaultReadiness.go_no_go}>
                 <option value="pending">Pending</option>
-                <option value="go">Go</option>
+                <option value="go" disabled={!canGo}>
+                  Go{canGo ? "" : " — evidence and sign-off required"}
+                </option>
                 <option value="no_go">No-go</option>
               </select>
             </label>

@@ -9,6 +9,7 @@ import { M4Operations } from "./M4Operations";
 import { M5Reports } from "./M5Reports";
 import { M6Launch } from "./M6Launch";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { BootstrapIcon } from "../components/BootstrapIcon";
 
 export type WorkspaceBranch = {
   id: string;
@@ -211,7 +212,7 @@ export function WorkspaceDashboard({
               aria-current={section === "Overview" ? "page" : undefined}
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">▦</span>
+              <BootstrapIcon name="overview" className="workspace-nav-icon" />
               <span>Overview</span>
             </button>
             <button
@@ -220,7 +221,7 @@ export function WorkspaceDashboard({
               aria-current={section === "Point of sale" ? "page" : undefined}
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">▤</span>
+              <BootstrapIcon name="checkout" className="workspace-nav-icon" />
               <span>Point of sale</span>
             </button>
             <button
@@ -231,7 +232,7 @@ export function WorkspaceDashboard({
               }
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">◈</span>
+              <BootstrapIcon name="stock" className="workspace-nav-icon" />
               <span>Catalog & inventory</span>
             </button>
             <button
@@ -242,7 +243,7 @@ export function WorkspaceDashboard({
               }
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">◆</span>
+              <BootstrapIcon name="purchases" className="workspace-nav-icon" />
               <span>Purchasing & operations</span>
             </button>
             <button
@@ -253,7 +254,7 @@ export function WorkspaceDashboard({
               }
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">▥</span>
+              <BootstrapIcon name="reports" className="workspace-nav-icon" />
               <span>Reports & analytics</span>
             </button>
             <button
@@ -264,7 +265,7 @@ export function WorkspaceDashboard({
               }
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">◎</span>
+              <BootstrapIcon name="rocket" className="workspace-nav-icon" />
               <span>Launch readiness</span>
             </button>
             <button
@@ -273,7 +274,7 @@ export function WorkspaceDashboard({
               aria-current={section === "Offline & sync" ? "page" : undefined}
               type="button"
             >
-              <span className="workspace-nav-icon" aria-hidden="true">↻</span>
+              <BootstrapIcon name="sync" className="workspace-nav-icon" />
               <span>Offline & sync</span>
             </button>
           </div>
@@ -303,7 +304,8 @@ export function WorkspaceDashboard({
             onClick={onSignOut}
             type="button"
           >
-            Sign out
+            <BootstrapIcon name="signout" />
+            <span>Sign out</span>
           </button>
         </div>
       </aside>
@@ -326,7 +328,7 @@ export function WorkspaceDashboard({
             onClick={() => setMobileNavOpen(true)}
             type="button"
           >
-            <span aria-hidden="true">☰</span>
+            <BootstrapIcon name="menu" />
           </button>
           <div className="breadcrumb">
             <span>Workspace</span>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AuthBootstrap } from "./auth/AuthBootstrap";
 import { supabaseConfiguration } from "./lib/supabase";
+import { BootstrapIcon, type BootstrapIconName } from "./components/BootstrapIcon";
 
 type IconName =
   | "overview"
@@ -24,43 +25,8 @@ type IconName =
   | "menu";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  const paths: Record<IconName, React.ReactNode> = {
-    overview: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
-    checkout: <><path d="M3 4h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" /><circle cx="10" cy="20" r="1" /><circle cx="18" cy="20" r="1" /></>,
-    sales: <><path d="M4 19V5" /><path d="M4 19h17" /><path d="m7 15 4-4 3 2 6-7" /></>,
-    products: <><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /><path d="M12 13v8" /></>,
-    stock: <><path d="M4 5.5 12 2l8 3.5v13L12 22l-8-3.5v-13Z" /><path d="m4.5 6 7.5 3.5L19.5 6M12 9.5V21" /></>,
-    purchases: <><path d="M4 4h16v16H4z" /><path d="M8 8h8M8 12h8M8 16h4" /><path d="M17 3v3" /></>,
-    customers: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-1a6 6 0 0 1 12 0v1" /><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14a5 5 0 0 1 3 4.6V20" /></>,
-    finance: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M3 10h18" /><path d="M7 15h4" /></>,
-    reports: <><path d="M5 3h10l4 4v14H5z" /><path d="M14 3v5h5M8 12h8M8 16h8" /></>,
-    settings: <><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4L7.3 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1L11 7.4h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1-.1 2Z" /></>,
-    search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
-    chevron: <path d="m7 10 5 5 5-5" />,
-    plus: <><path d="M12 5v14M5 12h14" /></>,
-    arrow: <><path d="M7 17 17 7M7 7h10v10" /></>,
-    more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
-    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-    warning: <><path d="m12 3 10 18H2L12 3Z" /><path d="M12 9v4M12 17h.01" /></>,
-    wifi: <><path d="M5 12.5a11 11 0 0 1 14 0M8 16a6.5 6.5 0 0 1 8 0M11 19.5a2 2 0 0 1 2 0" /><path d="m3 3 18 18" /></>,
-    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
-  };
-
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {paths[name]}
-    </svg>
-  );
+  const iconName = name as BootstrapIconName;
+  return <BootstrapIcon name={iconName} size={size} />;
 }
 
 const navigation: { label: string; icon: IconName; group: string }[] = [
@@ -167,7 +133,7 @@ function DashboardPreview() {
           <div className="topbar-actions">
             <button className="search-control"><Icon name="search" size={18} /><span>Search anything</span><kbd>⌘ K</kbd></button>
             <div className="online-status preview-status"><span className="status-dot" /> Preview data</div>
-            <button className="icon-button notification-button" aria-label="Notifications"><span className="notification-dot" />●</button>
+            <button className="icon-button notification-button" aria-label="Notifications"><span className="notification-dot" /><BootstrapIcon name="bell" size={17} /></button>
           </div>
         </header>
 

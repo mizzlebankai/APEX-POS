@@ -422,9 +422,19 @@ specification before implementation.
   Migration `20261231000015_m6_drill_evidence.sql` applied; remote migrations
   match through version 15. Production remains pending real restore, chaos,
   accessibility, incident, hardware, and pilot evidence.
+- **M6 launch hardening:** Added migration `20261231000016_m6_launch_gate_hardening.sql`
+  so Go requires a pilot sign-off and passed printer, scanner, and tablet
+  compatibility records in addition to all five passed evidence gates. The
+  Launch readiness form now disables Go until the UI has the same evidence,
+  sign-off, hardware, and gate-state prerequisites.
+- **M6 automated evidence baseline:** Production preview shell and
+  Bootstrap Icons assets return HTTP 200. The web build passes, with 28 sync
+  tests and 14 payment tests passing. These are baseline checks, not substitute
+  evidence for restore, 72-hour chaos, accessibility, incident, hardware, or
+  branch-pilot gates.
 - **Release handoff:** The web build, 28 sync tests, 14 payment tests, and
-  production endpoint are verified. All 16 migrations match local and remote
-  ledgers through `20261231000015`. Vercel is now connected to the GitHub
+  production endpoint are verified. All migrations match local and remote
+  ledgers through `20261231000016`. Vercel is now connected to the GitHub
   repository and the `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` variables are set.
   `VERCEL_TOKEN` and live MTN Ghana sandbox/production credentials remain
   account-owner actions. Manual restore, 72-hour offline, accessibility,
