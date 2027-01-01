@@ -14,6 +14,11 @@
     "electron": "45.8.3",
     "electron-builder": "^26.18.0"
   },
+  "publish": {
+    "provider": "github",
+    "owner": "mizzlebankai",
+    "repo": "APEX-POS"
+  },
   "build": {
     "appId": "com.apexlabs.pos",
     "productName": "APEX POS",
@@ -58,5 +63,8 @@
         ]
       }
     ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

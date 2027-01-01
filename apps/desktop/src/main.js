@@ -1,4 +1,5 @@
 import { app, BrowserWindow, net, protocol, shell } from "electron";
+import { autoUpdater } from "electron-updater";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -85,6 +86,19 @@ function createWindow() {
   loadApp();
 }
 
+function checkForUpdates() {
+  if (!app.isPackaged) return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("error", (error) => {
+    console.error("Desktop update check failed:", error);
+  });
+  void autoUpdater.checkForUpdatesAndNotify().catch((error) => {
+    console.error("Desktop update check failed:", error);
+  });
+}
+
 function handleProtocolUrl(url) {
   if (!url || !url.startsWith("apex-pos://")) return;
   if (mainWindow) {
@@ -124,6 +138,7 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(requestedPath).toString());
   });
 
+  checkForUpdates();
   createWindow();
   const callback = process.argv.find((arg) => arg.startsWith("apex-pos://"));
   handleProtocolUrl(callback);

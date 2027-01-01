@@ -13,6 +13,18 @@ npm run dist --workspace=@apex/desktop
 
 The NSIS installer is written to `apps/desktop/dist`.
 
+## Automatic updates
+
+Pushes to `main` publish a versioned Windows installer and update manifest to
+GitHub Releases. Installed, packaged copies of the desktop app check for updates
+on launch, download them automatically, and install the update when the app
+closes. The web app is deployed from pushes to `main` through its connected
+Vercel Git project.
+
+The existing `0.1.0` installer predates automatic updates and cannot update
+itself. Install the first release published by the desktop release workflow
+once; later releases install automatically.
+
 ## Desktop magic-link sign-in
 
 The app detects its `apex-app:` origin and requests the
