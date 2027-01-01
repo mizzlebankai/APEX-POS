@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AuthBootstrap } from "./auth/AuthBootstrap";
 import { supabaseConfiguration } from "./lib/supabase";
 import { BootstrapIcon, type BootstrapIconName } from "./components/BootstrapIcon";
@@ -57,6 +57,10 @@ function DashboardPreview() {
     day: "numeric",
   }).format(new Date());
 
+  useEffect(() => {
+    document.title = `APEX POS · ${activePage}`;
+  }, [activePage]);
+
   function navigate(label: string) {
     setActivePage(label);
     setMobileNavOpen(false);
@@ -66,8 +70,11 @@ function DashboardPreview() {
     <div className="app-shell">
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <div className="brand-lockup">
-          <img src="/assets/Apex%20Labs%20Logo.jpeg" alt="APEX Labs" />
-          <span className="brand-product">POINT OF SALE</span>
+          <span className="brand-emblem" aria-hidden="true">A</span>
+          <span className="brand-wordmark">
+            <strong>APEX POS</strong>
+            <small>APEX LABS</small>
+          </span>
         </div>
 
         <div className="business-switcher">
@@ -132,7 +139,12 @@ function DashboardPreview() {
           <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{activePage}</strong></div>
           <div className="topbar-actions">
             <button className="search-control"><Icon name="search" size={18} /><span>Search anything</span><kbd>⌘ K</kbd></button>
-            <div className="online-status preview-status"><span className="status-dot" /> Preview data</div>
+            <div className="workspace-context-pill preview-context-pill" role="status">
+              <BootstrapIcon name="stock" size={15} />
+              <span className="workspace-context-name">Apex Market · Accra Central</span>
+              <span className="status-dot preview-context-dot" />
+              <span>Preview</span>
+            </div>
             <button className="icon-button notification-button" aria-label="Notifications"><span className="notification-dot" /><BootstrapIcon name="bell" size={17} /></button>
           </div>
         </header>
@@ -140,9 +152,9 @@ function DashboardPreview() {
         <div className={`page-content ${activePage !== "Overview" ? "module-preview" : ""}`}>
           <section className="welcome-row">
             <div>
-              <div className="date-line"><span className="date-spark">✳</span>{dateLabel} <span className="date-separator">·</span> Accra, Ghana</div>
+              <div className="date-line"><span className="date-spark">✳</span>{dateLabel}</div>
               <h1>{activePage === "Overview" ? <>Good morning, Jordan<span className="wave">✦</span></> : activePage}</h1>
-              <p className="welcome-subtitle">{activePage === "Overview" ? "Here’s what’s happening with your business today." : `${activePage} at Apex Market · Accra Central`}</p>
+              <p className="welcome-subtitle">{activePage === "Overview" ? "Here’s what’s happening with your business today." : `Manage your ${activePage.toLocaleLowerCase()} workspace.`}</p>
             </div>
             <button className="primary-button" onClick={() => navigate("Point of sale")}>
               <Icon name="plus" size={19} /> New sale
@@ -152,21 +164,12 @@ function DashboardPreview() {
           {activePage !== "Overview" && (
             <section className="module-placeholder">
               <div className="placeholder-mark"><Icon name="products" size={23} /></div>
-              <div className="card-kicker">FOUNDATION IN PROGRESS</div>
-              <h2>{activePage} is planned, not connected yet</h2>
-              <p>This build establishes the APEX POS visual foundation. Business workflows will be added against the approved milestones and acceptance gates in <code>plan.md</code>.</p>
+              <div className="card-kicker">PREVIEW NAVIGATION</div>
+              <h2>{activePage} is not connected in this preview</h2>
+              <p>The preview uses sample data. Connect a business workspace to manage live products, sales, and operations.</p>
               <button className="outline-button" onClick={() => navigate("Overview")}>Back to overview <Icon name="arrow" size={15} /></button>
             </section>
           )}
-
-          <section className="snapshot-bar" aria-label="Business context">
-            <div className="snapshot-main"><div className="branch-mark">AC</div><div><span className="eyebrow">ACTIVE BRANCH</span><strong>Accra Central</strong></div><Icon name="chevron" size={17} /></div>
-            <div className="snapshot-divider" />
-            <div className="snapshot-detail"><span className="eyebrow">TODAY’S HOURS</span><strong>8:00 AM — 8:00 PM</strong></div>
-            <div className="snapshot-divider snapshot-hide-mobile" />
-            <div className="snapshot-detail snapshot-hide-mobile"><span className="eyebrow">SAMPLE SESSION</span><strong><span className="session-dot" />Preview · Till 01</strong></div>
-            <button className="snapshot-action"><Icon name="arrow" size={16} /> View branch</button>
-          </section>
 
           <section className="metrics-grid" aria-label="Today's business metrics">
             <article className="metric-card metric-primary">

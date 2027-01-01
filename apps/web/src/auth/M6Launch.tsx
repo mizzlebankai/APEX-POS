@@ -325,7 +325,7 @@ export function M6Launch({
     <section className="m6-launch" aria-label="Launch readiness">
       <div className="m6-heading">
         <div>
-          <div className="auth-kicker">MILESTONE M6 · LAUNCH</div>
+          <div className="auth-kicker">OPERATIONAL CONTROLS</div>
           <h2>Operational readiness</h2>
         </div>
         <button
@@ -374,7 +374,7 @@ export function M6Launch({
           <section className="m6-panel m6-backup-panel" aria-labelledby="m6-backup-title">
             <div className="m6-backup-heading">
               <div>
-                <div className="card-kicker">M6 · RECOVERY DRILL</div>
+                <div className="card-kicker">RECOVERY DRILL</div>
                 <h3 id="m6-backup-title">Backup &amp; restore</h3>
               </div>
               <span className={`m6-evidence-status m6-evidence-${latestBackupEvidence?.status ?? "not_started"}`}>

@@ -4,6 +4,7 @@ import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encr
 import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
 import { SaleOutbox } from "../../../../packages/sync/src/saleOutbox.mjs";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { BootstrapIcon } from "../components/BootstrapIcon";
 
 type InventoryItem = {
   product_id: string;
@@ -90,6 +91,8 @@ export function SaleCheckout({
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [search, setSearch] = useState("");
+  const [stockFilter, setStockFilter] = useState<"all" | "low" | "healthy">("all");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
@@ -122,6 +125,33 @@ export function SaleCheckout({
   const submissionInFlight = useRef(false);
   const isOnline = useNetworkStatus();
   const canCheckout = ["owner", "admin", "manager", "cashier"].includes(role);
+
+  useEffect(() => {
+    function focusProductSearch(event: KeyboardEvent) {
+      if (
+        event.key !== "/" ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest("input, textarea, select, [contenteditable='true']"))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    }
+
+    window.addEventListener("keydown", focusProductSearch);
+    return () => window.removeEventListener("keydown", focusProductSearch);
+  }, []);
   const offlineStore = useMemo(
     () => new EncryptedOfflineStore({ vault: localVault }),
     [localVault],
@@ -470,10 +500,15 @@ export function SaleCheckout({
           query.length === 0 ||
           item.name.toLocaleLowerCase().includes(query) ||
           item.sku.toLocaleLowerCase().includes(query);
-        return matches && Number(item.quantity_on_hand) > 0;
+        const quantity = Number(item.quantity_on_hand);
+        const matchesStock =
+          stockFilter === "all" ||
+          (stockFilter === "low" && quantity > 0 && quantity <= 5) ||
+          (stockFilter === "healthy" && quantity > 5);
+        return matches && quantity > 0 && matchesStock;
       })
       .slice(0, 20);
-  }, [inventory, search]);
+  }, [inventory, search, stockFilter]);
 
   const total = cart.reduce((sum, line) => sum + lineTotal(line), 0);
   const cartLocked =
@@ -955,7 +990,7 @@ export function SaleCheckout({
     <section className="sale-checkout" aria-label="Point of sale checkout">
       <div className="sale-checkout-heading">
         <div>
-          <div className="auth-kicker">MILESTONE M3 · CHECKOUT</div>
+          <div className="auth-kicker">SECURE CHECKOUT</div>
           <h2>New {paymentMethod === "cash" ? "cash" : "Mobile Money"} sale</h2>
           <p>Prices and stock are rechecked in the server transaction.</p>
         </div>
@@ -997,17 +1032,39 @@ export function SaleCheckout({
       <div className="sale-checkout-grid">
         <div className="sale-product-panel">
           <label className="workspace-field-label" htmlFor="sale-product-search">
-            FIND A PRODUCT BY NAME OR SKU
+            SCAN BARCODE OR SEARCH PRODUCTS
           </label>
-          <input
-            autoComplete="off"
-            className="sale-product-search"
-            disabled={cartLocked || loadState !== "ready"}
-            id="sale-product-search"
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search products"
-            value={search}
-          />
+          <div className="sale-search-field">
+            <BootstrapIcon name="scan" className="sale-search-icon" />
+            <input
+              ref={searchInputRef}
+              autoComplete="off"
+              className="sale-product-search"
+              disabled={cartLocked || loadState !== "ready"}
+              id="sale-product-search"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Scan barcode, enter SKU, or search by name"
+              value={search}
+            />
+            <kbd>/</kbd>
+          </div>
+          <div className="sale-stock-filters" role="group" aria-label="Filter products by stock">
+            {([
+              ["all", "All items", inventory.filter((item) => Number(item.quantity_on_hand) > 0).length],
+              ["low", "Low stock", inventory.filter((item) => Number(item.quantity_on_hand) > 0 && Number(item.quantity_on_hand) <= 5).length],
+              ["healthy", "Healthy stock", inventory.filter((item) => Number(item.quantity_on_hand) > 5).length],
+            ] as const).map(([value, label, count]) => (
+              <button
+                aria-pressed={stockFilter === value}
+                className={`sale-filter-chip ${stockFilter === value ? "sale-filter-chip-active" : ""}`}
+                key={value}
+                onClick={() => setStockFilter(value)}
+                type="button"
+              >
+                {label}<span>{count}</span>
+              </button>
+            ))}
+          </div>
           {loadState === "loading" ? (
             <div className="auth-loading" role="status">Loading branch products…</div>
           ) : loadState === "error" ? (
@@ -1032,9 +1089,17 @@ export function SaleCheckout({
             <div className="sale-product-list">
               {filteredInventory.map((item) => (
                 <article className="sale-product" key={item.product_id}>
-                  <div>
-                    <strong>{item.name}</strong>
-                    <small>{item.sku} · {item.quantity_on_hand} in stock</small>
+                  <div className="sale-product-main">
+                    <span className="sale-product-mark" aria-hidden="true">
+                      <BootstrapIcon name="products" />
+                    </span>
+                    <div className="sale-product-copy">
+                      <strong>{item.name}</strong>
+                      <small>SKU {item.sku}</small>
+                      <span className={`sale-stock-badge ${Number(item.quantity_on_hand) <= 5 ? "sale-stock-low" : ""}`}>
+                        {Number(item.quantity_on_hand) <= 5 ? "Low stock" : "In stock"} · {item.quantity_on_hand}
+                      </span>
+                    </div>
                   </div>
                   <div className="sale-product-action">
                     <span>{formatAmount(Number(item.unit_price), currencyCode)}</span>
@@ -1055,73 +1120,127 @@ export function SaleCheckout({
         </div>
 
         <div className="sale-cart-panel">
-          <h3>Current sale</h3>
+          <div className="sale-cart-heading">
+            <div>
+              <span className="card-kicker">CHECKOUT</span>
+              <h3>Current sale</h3>
+            </div>
+            <span className="sale-cart-count">{cart.length} item{cart.length === 1 ? "" : "s"}</span>
+          </div>
           {cart.length === 0 ? (
-            <p className="branch-empty">Add products to begin checkout.</p>
+            <div className="sale-cart-empty">
+              <span><BootstrapIcon name="checkout" size={22} /></span>
+              <strong>Add products to begin checkout</strong>
+              <small>Scan a barcode or choose an item from the catalog.</small>
+            </div>
           ) : (
             <div className="sale-cart-lines">
               {cart.map((line) => (
                 <div className="sale-cart-line" key={line.product_id}>
-                  <div>
+                  <div className="sale-cart-item-copy">
                     <strong>{line.name}</strong>
                     <small>{formatAmount(Number(line.unit_price), currencyCode)} each</small>
                   </div>
-                  <input
-                    aria-label={`Quantity for ${line.name}`}
-                    disabled={cartLocked}
-                    max={Number(line.quantity_on_hand)}
-                    min="0"
-                    onChange={(event) =>
-                      updateQuantity(line.product_id, Number(event.target.value))
-                    }
-                    step="0.001"
-                    type="number"
-                    value={line.quantity}
-                  />
+                  <div className="sale-quantity-stepper">
+                    <button
+                      aria-label={`Decrease quantity for ${line.name}`}
+                      disabled={cartLocked || line.quantity <= 1}
+                      onClick={() => updateQuantity(line.product_id, line.quantity - 1)}
+                      type="button"
+                    >
+                      <BootstrapIcon name="minus" size={12} />
+                    </button>
+                    <input
+                      aria-label={`Quantity for ${line.name}`}
+                      disabled={cartLocked}
+                      max={Number(line.quantity_on_hand)}
+                      min="0.001"
+                      onChange={(event) =>
+                        updateQuantity(line.product_id, Number(event.target.value))
+                      }
+                      step="0.001"
+                      type="number"
+                      value={line.quantity}
+                    />
+                    <button
+                      aria-label={`Increase quantity for ${line.name}`}
+                      disabled={cartLocked || line.quantity >= Number(line.quantity_on_hand)}
+                      onClick={() => updateQuantity(line.product_id, line.quantity + 1)}
+                      type="button"
+                    >
+                      <BootstrapIcon name="plus" size={12} />
+                    </button>
+                  </div>
                   <strong>{formatAmount(lineTotal(line), currencyCode)}</strong>
+                  <button
+                    aria-label={`Remove ${line.name} from sale`}
+                    className="sale-remove-line"
+                    disabled={cartLocked}
+                    onClick={() =>
+                      setCart((current) =>
+                        current.filter((entry) => entry.product_id !== line.product_id),
+                      )
+                    }
+                    type="button"
+                  >
+                    <BootstrapIcon name="remove" size={13} />
+                  </button>
                 </div>
               ))}
             </div>
           )}
-          <div className="sale-total-row">
-            <span>Total · {paymentMethod === "cash" ? "cash" : "MTN Ghana MoMo"}</span>
-            <strong>{formatAmount(total, currencyCode)}</strong>
+          <div className="sale-total-breakdown">
+            <div><span>Subtotal</span><strong>{formatAmount(total, currencyCode)}</strong></div>
+            <div className="sale-grand-total"><span>Total due</span><strong>{formatAmount(total, currencyCode)}</strong></div>
           </div>
-          <label className="workspace-field-label" htmlFor="sale-payment-method">
-            PAYMENT METHOD
-          </label>
-          <select
-            className="workspace-switch-select"
-            disabled={cartLocked || pendingMomoState !== "ready"}
-            id="sale-payment-method"
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value === "cash" || value === "mobile_money") {
-                setPaymentMethod(value);
-              }
-            }}
-            value={paymentMethod}
-          >
-            <option value="cash">Cash</option>
-            <option disabled={currencyCode !== "GHS"} value="mobile_money">
-              MTN Ghana Mobile Money
-            </option>
-          </select>
+          <span className="workspace-field-label">PAYMENT METHOD</span>
+          <div className="sale-payment-options" role="group" aria-label="Payment method">
+            <button
+              aria-pressed={paymentMethod === "cash" && !splitCash}
+              className={`sale-payment-tile ${paymentMethod === "cash" && !splitCash ? "sale-payment-tile-active" : ""}`}
+              disabled={cartLocked}
+              onClick={() => {
+                setPaymentMethod("cash");
+                setSplitCash(false);
+                setCashTender1("");
+                setCashTender2("");
+              }}
+              type="button"
+            >
+              <BootstrapIcon name="cash" size={18} />
+              <span><strong>Cash</strong><small>Pay at counter</small></span>
+            </button>
+            <button
+              aria-pressed={paymentMethod === "mobile_money"}
+              className={`sale-payment-tile ${paymentMethod === "mobile_money" ? "sale-payment-tile-active" : ""}`}
+              disabled={cartLocked || currencyCode !== "GHS" || pendingMomoState !== "ready"}
+              onClick={() => {
+                setPaymentMethod("mobile_money");
+                setSplitCash(false);
+              }}
+              type="button"
+            >
+              <BootstrapIcon name="mobile-money" size={18} />
+              <span><strong>MoMo</strong><small>MTN Ghana</small></span>
+            </button>
+            <button
+              aria-pressed={paymentMethod === "cash" && splitCash}
+              className={`sale-payment-tile ${paymentMethod === "cash" && splitCash ? "sale-payment-tile-active" : ""}`}
+              disabled={cartLocked}
+              onClick={() => {
+                setPaymentMethod("cash");
+                setSplitCash(true);
+                setCashTender1("");
+                setCashTender2("");
+              }}
+              type="button"
+            >
+              <BootstrapIcon name="split" size={18} />
+              <span><strong>Split</strong><small>Two cash tenders</small></span>
+            </button>
+          </div>
           {paymentMethod === "cash" && (
             <>
-              <label className="workspace-field-label">
-                <input
-                  checked={splitCash}
-                  disabled={cartLocked}
-                  onChange={(event) => {
-                    setSplitCash(event.target.checked);
-                    setCashTender1("");
-                    setCashTender2("");
-                  }}
-                  type="checkbox"
-                />{" "}
-                Split cash payment
-              </label>
               {splitCash && (
                 <div className="sale-split-payments">
                   <label className="workspace-field-label" htmlFor="cash-tender-1">
@@ -1334,8 +1453,8 @@ export function SaleCheckout({
                 : momoDraft
                   ? "Retry same payment"
                   : paymentMethod === "cash"
-                    ? "Complete cash sale"
-                    : "Request MTN payment"}
+                    ? `Complete sale · ${formatAmount(total, currencyCode)}`
+                    : `Request MoMo · ${formatAmount(total, currencyCode)}`}
           </button>
           <p className="sale-checkout-note">
             Cash, split-cash allocations, printable/reprintable receipts, and

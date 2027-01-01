@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { BootstrapIcon } from "../components/BootstrapIcon";
+
+const operationTabIcons = {
+  suppliers: "customers",
+  purchasing: "purchases",
+  transfers: "arrow",
+  expenses: "finance",
+  reconciliation: "reports",
+} as const;
 
 type Supplier = {
   id: string;
@@ -66,6 +75,7 @@ export function M4Operations({
   currencyCode,
   role,
   branches,
+  initialTab = "suppliers",
 }: {
   client: SupabaseClient;
   tenantId: string;
@@ -73,10 +83,11 @@ export function M4Operations({
   currencyCode: string;
   role: string;
   branches: { id: string; name: string; code: string; is_active: boolean }[];
+  initialTab?: "suppliers" | "purchasing" | "transfers" | "expenses" | "reconciliation";
 }) {
   const isOnline = useNetworkStatus();
   const [tab, setTab] = useState<"suppliers" | "purchasing" | "transfers" | "expenses" | "reconciliation">(
-    "suppliers",
+    initialTab,
   );
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -98,7 +109,7 @@ export function M4Operations({
       if (!isOnline) {
         if (active) {
           setLoading(false);
-          setError("Connect to load M4 operations.");
+          setError("Connect to load purchasing and operations.");
         }
         return;
       }
@@ -484,7 +495,7 @@ export function M4Operations({
     <section className="m4-operations" aria-label="Purchasing and operations">
       <div className="m4-heading">
         <div>
-          <div className="auth-kicker">MILESTONE M4 · OPERATIONS</div>
+          <div className="auth-kicker">BRANCH OPERATIONS</div>
           <h2>Stock purchasing & operations</h2>
         </div>
         <button
@@ -497,7 +508,7 @@ export function M4Operations({
         </button>
       </div>
       {!canManage && (
-        <p className="auth-error" role="alert">Your role does not have M4 operation access.</p>
+        <p className="auth-error" role="alert">Your role does not have access to purchasing and operations.</p>
       )}
       {error && <p className="auth-error" role="alert">{error}</p>}
       {message && <p className="auth-message" role="status">{message}</p>}
@@ -511,6 +522,7 @@ export function M4Operations({
             role="tab"
             type="button"
           >
+            <BootstrapIcon name={operationTabIcons[item]} />
             {item === "suppliers"
               ? "Suppliers"
               : item === "purchasing"
@@ -528,7 +540,7 @@ export function M4Operations({
         <div className="auth-loading" role="status">Loading operations…</div>
       ) : tab === "suppliers" ? (
         <div className="m4-grid">
-          <form className="m4-panel" onSubmit={createSupplier}>
+          <form className="m4-panel m4-form-panel" onSubmit={createSupplier}>
             <h3>New supplier</h3>
             <label>Code<input name="supplier-code" required /></label>
             <label>Name<input name="supplier-name" required /></label>
@@ -555,7 +567,7 @@ export function M4Operations({
         </div>
       ) : tab === "purchasing" ? (
         <div className="m4-grid">
-          <form className="m4-panel" onSubmit={createPurchase}>
+          <form className="m4-panel m4-form-panel" onSubmit={createPurchase}>
             <h3>Create purchase order</h3>
             <label>Supplier
               <select name="purchase-supplier" required>
@@ -594,7 +606,7 @@ export function M4Operations({
               ))
             )}
           </div>
-          <form className="m4-panel" onSubmit={receivePurchase}>
+          <form className="m4-panel m4-form-panel" onSubmit={receivePurchase}>
             <h3>Receive purchase</h3>
             <label>Purchase order
               <select name="receipt-purchase" required>
@@ -622,7 +634,7 @@ export function M4Operations({
         </div>
       ) : tab === "transfers" ? (
         <div className="m4-grid">
-          <form className="m4-panel m4-panel-wide" onSubmit={createTransfer}>
+          <form className="m4-panel m4-form-panel m4-panel-wide" onSubmit={createTransfer}>
             <h3>Dispatch branch transfer</h3>
             <div className="m4-form-grid">
               <label>Destination branch
@@ -649,7 +661,7 @@ export function M4Operations({
               Dispatch transfer
             </button>
           </form>
-          <form className="m4-panel" onSubmit={receiveTransfer}>
+          <form className="m4-panel m4-form-panel" onSubmit={receiveTransfer}>
             <h3>Receive transfer</h3>
             <label>Transfer
               <select name="receipt-transfer" required>
@@ -672,7 +684,7 @@ export function M4Operations({
               Receive transfer
             </button>
           </form>
-          <form className="m4-panel" onSubmit={resolveTransfer}>
+          <form className="m4-panel m4-form-panel" onSubmit={resolveTransfer}>
             <h3>Resolve discrepancy</h3>
             <label>Transfer
               <select name="resolve-transfer" required>
@@ -697,7 +709,7 @@ export function M4Operations({
         </div>
       ) : tab === "expenses" ? (
         <div className="m4-grid">
-          <form className="m4-panel" onSubmit={createExpense}>
+          <form className="m4-panel m4-form-panel" onSubmit={createExpense}>
             <h3>Record expense</h3>
             <label>Category<input name="expense-category" required /></label>
             <label>Description<input name="expense-description" required /></label>
@@ -723,7 +735,7 @@ export function M4Operations({
         </div>
       ) : (
         <div className="m4-grid">
-          <form className="m4-panel" onSubmit={openCashSession}>
+          <form className="m4-panel m4-form-panel" onSubmit={openCashSession}>
             <h3>Open cash session</h3>
             <label>Opening float ({currencyCode})<input min="0" name="opening-float" step="0.0001" type="number" required /></label>
             <label>Notes<textarea name="cash-notes" /></label>
@@ -731,7 +743,7 @@ export function M4Operations({
               Open session
             </button>
           </form>
-          <form className="m4-panel" onSubmit={closeCashSession}>
+          <form className="m4-panel m4-form-panel" onSubmit={closeCashSession}>
             <h3>Close & reconcile</h3>
             <label>Open cash session
               <select name="cash-session" required>

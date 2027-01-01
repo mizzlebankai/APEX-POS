@@ -459,7 +459,7 @@ export function SyncCenter({
     <section className="sync-center" aria-label="Offline synchronization center">
       <header className="sync-center-heading">
         <div>
-          <div className="auth-kicker">MILESTONE M2 · OFFLINE ENGINE</div>
+          <div className="auth-kicker">SECURE SYNC CENTRE</div>
           <h2>Offline & sync</h2>
           <p>Review encrypted stock work for {branchName}.</p>
         </div>

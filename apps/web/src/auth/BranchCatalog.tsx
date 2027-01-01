@@ -82,6 +82,7 @@ export function BranchCatalog({
   branchId,
   currencyCode,
   role,
+  startCreate = false,
 }: {
   client: SupabaseClient;
   localVault: EncryptedSessionStorage;
@@ -90,6 +91,7 @@ export function BranchCatalog({
   branchId: string;
   currencyCode: string;
   role: string;
+  startCreate?: boolean;
 }) {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
@@ -661,7 +663,10 @@ export function BranchCatalog({
       )}
 
       {canManageProducts && (
-        <details className="catalog-create" open={inventory.length === 0}>
+        <details
+          className="catalog-create"
+          open={startCreate || inventory.length === 0}
+        >
           <summary>Add a product</summary>
           <form className="auth-form catalog-form" onSubmit={createProduct}>
             <label htmlFor="catalog-sku">SKU</label>
@@ -726,7 +731,9 @@ export function BranchCatalog({
                 </div>
                 <div className="catalog-item-values">
                   <span>{formatAmount(item.unit_price, currencyCode)}</span>
-                  <strong>{formatQuantity(item.quantity_on_hand)} in stock</strong>
+                  <strong className={`catalog-stock-badge ${Number(item.quantity_on_hand) <= 5 ? "catalog-stock-low" : ""}`}>
+                    {Number(item.quantity_on_hand) <= 5 ? "Low stock" : "In stock"} · {formatQuantity(item.quantity_on_hand)}
+                  </strong>
                 </div>
               </div>
               {canManagePrices && (

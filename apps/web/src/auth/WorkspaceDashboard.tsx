@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { BranchCatalog } from "./BranchCatalog";
@@ -40,6 +40,17 @@ type DashboardSection =
   | "Launch readiness"
   | "Offline & sync";
 
+const dashboardSections: DashboardSection[] = [
+  "Overview",
+  "Point of sale",
+  "Sales history",
+  "Catalog & inventory",
+  "Purchasing & operations",
+  "Reports & analytics",
+  "Launch readiness",
+  "Offline & sync",
+];
+
 export function WorkspaceDashboard({
   client,
   localVault,
@@ -71,12 +82,35 @@ export function WorkspaceDashboard({
 }) {
   const [section, setSection] = useState<DashboardSection>("Overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [branchFormOpen, setBranchFormOpen] = useState(false);
+  const [catalogCreateRequested, setCatalogCreateRequested] = useState(false);
+  const [operationsTab, setOperationsTab] = useState<
+    "suppliers" | "purchasing" | "transfers" | "expenses" | "reconciliation"
+  >("suppliers");
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [branchError, setBranchError] = useState("");
   const [branchMessage, setBranchMessage] = useState("");
   const activeBranches = tenant.branches.filter((item) => item.is_active);
   const canManageBranches = ["owner", "admin"].includes(tenant.role);
+  const canManageProducts = [
+    "owner",
+    "admin",
+    "manager",
+    "stock_clerk",
+  ].includes(tenant.role);
+  const canManageOperations = [
+    "owner",
+    "admin",
+    "manager",
+    "accountant",
+  ].includes(tenant.role);
+  const canCheckout = ["owner", "admin", "manager", "cashier"].includes(
+    tenant.role,
+  );
   const isOnline = useNetworkStatus();
   const initials = email
     .split("@")[0]
@@ -150,17 +184,57 @@ export function WorkspaceDashboard({
     }
   }
 
-  function navigate(nextSection: DashboardSection) {
+  function navigate(
+    nextSection: DashboardSection,
+    options?: {
+      createProduct?: boolean;
+      operationsTab?: "suppliers" | "purchasing" | "transfers" | "expenses" | "reconciliation";
+    },
+  ) {
     setSection(nextSection);
     setMobileNavOpen(false);
+    setCatalogCreateRequested(options?.createProduct ?? false);
+    setOperationsTab(options?.operationsTab ?? "suppliers");
   }
+
+  useEffect(() => {
+    document.title = `APEX POS · ${section}`;
+  }, [section]);
+
+  useEffect(() => {
+    function handleWorkspaceShortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen(true);
+        setSearchQuery("");
+        setActiveSearchIndex(0);
+        setActiveSearchIndex(0);
+      } else if (event.key === "Escape") {
+        setSearchOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleWorkspaceShortcut);
+    return () => window.removeEventListener("keydown", handleWorkspaceShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  const searchResults = dashboardSections.filter((item) =>
+    item.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()),
+  );
+  const searchShortcut = navigator.userAgent.includes("Mac") ? "⌘ K" : "Ctrl K";
 
   return (
     <div className="app-shell workspace-shell">
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <div className="brand-lockup">
-          <img src="/assets/Apex%20Labs%20Logo.jpeg" alt="APEX Labs" />
-          <span className="brand-product">POINT OF SALE</span>
+          <span className="brand-emblem" aria-hidden="true">A</span>
+          <span className="brand-wordmark">
+            <strong>APEX POS</strong>
+            <small>APEX LABS</small>
+          </span>
         </div>
 
         <div className="workspace-switchers">
@@ -306,7 +380,7 @@ export function WorkspaceDashboard({
           <div className="user-profile">
             <div className="user-avatar">{initials || "U"}</div>
             <div className="user-meta">
-              <strong>{email}</strong>
+              <strong title={email}>{email}</strong>
               <span>{tenant.role}</span>
             </div>
           </div>
@@ -347,13 +421,34 @@ export function WorkspaceDashboard({
             <strong>{section}</strong>
           </div>
           <div className="topbar-actions">
+            <button
+              aria-haspopup="dialog"
+              className="search-control workspace-search-control"
+              onClick={() => {
+                setSearchOpen(true);
+                setSearchQuery("");
+              }}
+              type="button"
+            >
+              <BootstrapIcon name="search" />
+              <span>Search workspace</span>
+              <kbd>{searchShortcut}</kbd>
+            </button>
             <div
-              className={`online-status ${isOnline ? "" : "offline-status"}`}
+              aria-label={`${tenant.name} · ${branch.name} · ${isOnline ? "online" : "offline"}`}
+              className="workspace-context-pill"
               role="status"
               aria-live="polite"
             >
-              <span className="status-dot" />
-              {isOnline ? "Network online" : "Offline · sync queued"}
+              <BootstrapIcon name="stock" className="workspace-context-icon" />
+              <span
+                className="workspace-context-name"
+                title={`${tenant.name} · ${branch.name}`}
+              >
+                {tenant.name} · {branch.name}
+              </span>
+              <span className={`status-dot ${isOnline ? "" : "status-dot-offline"}`} />
+              <span>{isOnline ? "Online" : "Offline"}</span>
             </div>
             {canManageBranches && (
               <button
@@ -372,6 +467,96 @@ export function WorkspaceDashboard({
           </div>
         </header>
 
+        {searchOpen && (
+          <div
+            className="workspace-command-overlay"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setSearchOpen(false);
+            }}
+          >
+            <section
+              aria-label="Search workspace"
+              aria-modal="true"
+              className="workspace-command-dialog"
+              onKeyDown={(event) => {
+                if (event.key !== "Tab") return;
+                const focusable = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLElement>(
+                    "input:not(:disabled), button:not(:disabled)",
+                  ),
+                );
+                const first = focusable[0];
+                const last = focusable[focusable.length - 1];
+                if (event.shiftKey && document.activeElement === first) {
+                  event.preventDefault();
+                  last?.focus();
+                } else if (!event.shiftKey && document.activeElement === last) {
+                  event.preventDefault();
+                  first?.focus();
+                }
+              }}
+              role="dialog"
+            >
+              <label className="workspace-command-input">
+                <BootstrapIcon name="search" />
+                <input
+                  ref={searchInputRef}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setSearchQuery(event.target.value);
+                    setActiveSearchIndex(0);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown" && searchResults.length > 0) {
+                      event.preventDefault();
+                      setActiveSearchIndex((index) =>
+                        Math.min(index + 1, searchResults.length - 1),
+                      );
+                    } else if (event.key === "ArrowUp" && searchResults.length > 0) {
+                      event.preventDefault();
+                      setActiveSearchIndex((index) => Math.max(index - 1, 0));
+                    } else if (event.key === "Enter" && searchResults[activeSearchIndex]) {
+                      event.preventDefault();
+                      navigate(searchResults[activeSearchIndex]);
+                      setSearchOpen(false);
+                    } else if (event.key === "Escape") {
+                      setSearchOpen(false);
+                    }
+                  }}
+                  placeholder="Go to a workspace area…"
+                  value={searchQuery}
+                />
+                <kbd>Esc</kbd>
+              </label>
+              <div className="workspace-command-results" role="group" aria-label="Workspace areas">
+                {searchResults.length === 0 ? (
+                  <p>No workspace areas match “{searchQuery}”.</p>
+                ) : (
+                  searchResults.map((item, index) => (
+                    <button
+                      aria-current={section === item ? "page" : undefined}
+                      className={activeSearchIndex === index ? "workspace-command-active" : ""}
+                      key={item}
+                      onClick={() => {
+                        navigate(item);
+                        setSearchOpen(false);
+                      }}
+                      type="button"
+                    >
+                      <span>{item}</span>
+                      <BootstrapIcon name="arrow" />
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="workspace-command-footer">
+                <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+                <span><kbd>Enter</kbd> Open</span>
+              </div>
+            </section>
+          </div>
+        )}
+
         {!isOnline && (
           <div className="offline-notice" role="status">
             You’re offline. Previously loaded branch snapshots are encrypted on
@@ -386,12 +571,6 @@ export function WorkspaceDashboard({
         <div className="page-content workspace-content">
           <section className="welcome-row">
             <div>
-              <div className="date-line">
-                <span className="date-spark">✳</span>
-                APEX POS <span className="date-separator">·</span>{" "}
-                {tenant.name} <span className="date-separator">·</span>{" "}
-                {branch.name}
-              </div>
               <h1>{section}</h1>
               <p className="welcome-subtitle">
                 {section === "Overview"
@@ -413,7 +592,7 @@ export function WorkspaceDashboard({
                     : section === "Purchasing & operations"
                       ? isOnline
                         ? "Manage suppliers, purchasing, transfers, expenses, and low stock."
-                        : "M4 operations require a live connection."
+                        : "Purchasing and operations require a live connection."
                     : section === "Reports & analytics"
                       ? isOnline
                         ? "Review live KPIs, reports, exports, and launch profiles."
@@ -427,6 +606,43 @@ export function WorkspaceDashboard({
                         : "Review encrypted local stock work; sync actions resume when online."}
               </p>
             </div>
+            {section === "Overview" && (
+              <div className="workspace-header-actions">
+                {canManageProducts && (
+                  <button
+                    className="outline-button"
+                    onClick={() =>
+                      navigate("Catalog & inventory", { createProduct: true })
+                    }
+                    type="button"
+                  >
+                    <BootstrapIcon name="plus" /> Add product
+                  </button>
+                )}
+                {canManageOperations && (
+                  <button
+                    className="outline-button"
+                    onClick={() =>
+                      navigate("Purchasing & operations", {
+                        operationsTab: "expenses",
+                      })
+                    }
+                    type="button"
+                  >
+                    <BootstrapIcon name="finance" /> Record expense
+                  </button>
+                )}
+                {canCheckout && (
+                  <button
+                    className="auth-button"
+                    onClick={() => navigate("Point of sale")}
+                    type="button"
+                  >
+                    <BootstrapIcon name="checkout" /> New sale
+                  </button>
+                )}
+              </div>
+            )}
           </section>
 
           {(signOutError || branchError || branchMessage) && (
@@ -489,27 +705,6 @@ export function WorkspaceDashboard({
 
           {section === "Overview" ? (
             <>
-              <section className="snapshot-bar" aria-label="Selected business context">
-                <div className="snapshot-main">
-                  <div className="branch-mark">
-                    {branch.code.slice(0, 2)}
-                  </div>
-                  <div>
-                    <span className="eyebrow">ACTIVE BRANCH</span>
-                    <strong>{branch.name}</strong>
-                  </div>
-                </div>
-                <div className="snapshot-divider" />
-                <div className="snapshot-detail">
-                  <span className="eyebrow">BUSINESS CURRENCY</span>
-                  <strong>{tenant.currency_code}</strong>
-                </div>
-                <div className="snapshot-divider snapshot-hide-mobile" />
-                <div className="snapshot-detail snapshot-hide-mobile">
-                  <span className="eyebrow">TIME ZONE</span>
-                  <strong>{branch.timezone ?? tenant.timezone}</strong>
-                </div>
-              </section>
               <LiveBranchOverview
                 accessibleBranchCount={activeBranches.length}
                 branchId={branch.id}
@@ -520,7 +715,7 @@ export function WorkspaceDashboard({
               <section className="workspace-next-card">
                 <div className="placeholder-mark" aria-hidden="true">▣</div>
                 <div>
-                  <div className="card-kicker">MILESTONE M2 · SYNC</div>
+                  <div className="card-kicker">SECURE OFFLINE WORKFLOW</div>
                   <h2>Encrypted stock adjustments</h2>
                   <p>
                     Branch snapshots are protected locally, and eligible stock
@@ -544,6 +739,7 @@ export function WorkspaceDashboard({
               currencyCode={tenant.currency_code}
               localVault={localVault}
               role={tenant.role}
+              startCreate={catalogCreateRequested}
               tenantId={tenant.id}
               userId={userId}
             />
@@ -570,6 +766,7 @@ export function WorkspaceDashboard({
               branches={tenant.branches}
               client={client}
               currencyCode={tenant.currency_code}
+              initialTab={operationsTab}
               role={tenant.role}
               tenantId={tenant.id}
             />
@@ -605,7 +802,7 @@ export function WorkspaceDashboard({
               APEX POS <i />{" "}
               {isOnline ? "Tenant and branch data" : "Data shown from this tab only"}
             </span>
-            <span>{tenant.name} · {branch.code}</span>
+            <span>{isOnline ? "Ready to sync" : "Offline view"}</span>
           </footer>
         </div>
       </main>

@@ -14,7 +14,7 @@ function formatDeviceQueryError(error: { code?: string; message: string }) {
     message.includes("last_device_sequence")
   ) {
     return new Error(
-      "The Supabase project is missing the M2 stock-sync schema. Apply migrations 20261231000003, 20261231000004, and 20261231000005 in order before using device sync.",
+      "The Supabase project is missing the stock synchronization schema. Apply migrations 20261231000003, 20261231000004, and 20261231000005 in order before using device sync.",
     );
   }
   return new Error(error.message);

@@ -22,7 +22,13 @@ export type BootstrapIconName =
   | "bell"
   | "sync"
   | "rocket"
-  | "signout";
+  | "signout"
+  | "scan"
+  | "cash"
+  | "mobile-money"
+  | "split"
+  | "minus"
+  | "remove";
 
 const iconClasses: Record<BootstrapIconName, string> = {
   overview: "bi-grid-1x2-fill",
@@ -49,6 +55,12 @@ const iconClasses: Record<BootstrapIconName, string> = {
   sync: "bi-arrow-repeat",
   rocket: "bi-rocket-takeoff",
   signout: "bi-box-arrow-right",
+  scan: "bi-upc-scan",
+  cash: "bi-cash-stack",
+  "mobile-money": "bi-phone",
+  split: "bi-arrow-left-right",
+  minus: "bi-dash-lg",
+  remove: "bi-x-lg",
 };
 
 export function BootstrapIcon({
