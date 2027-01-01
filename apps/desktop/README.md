@@ -22,9 +22,10 @@ closes. The web app is deployed from pushes to `main` through its connected
 Vercel Git project.
 
 Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as repository
-Actions variables for desktop releases, and as production environment variables
-in Vercel for web deployments. These public client settings enable the live
-sign-in and workspace; never use a Supabase service-role key in the client app.
+Actions variables or secrets for desktop releases, and as production
+environment variables in Vercel for web deployments. These public client
+settings enable the live sign-in and workspace; never use a Supabase
+service-role key in the client app.
 
 The existing `0.1.0` installer predates automatic updates and cannot update
 itself. Install the first release published by the desktop release workflow
