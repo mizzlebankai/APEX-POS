@@ -21,7 +21,8 @@
   "publish": {
     "provider": "github",
     "owner": "mizzlebankai",
-    "repo": "APEX-POS"
+    "repo": "APEX-POS",
+    "releaseType": "release"
   },
   "build": {
     "appId": "com.apexlabs.pos",
