@@ -18,15 +18,15 @@
     "electron": "45.8.3",
     "electron-builder": "^26.18.0"
   },
-  "publish": {
-    "provider": "github",
-    "owner": "mizzlebankai",
-    "repo": "APEX-POS",
-    "releaseType": "release"
-  },
   "build": {
     "appId": "com.apexlabs.pos",
     "productName": "APEX POS",
+    "publish": {
+      "provider": "github",
+      "owner": "mizzlebankai",
+      "repo": "APEX-POS",
+      "releaseType": "release"
+    },
     "asar": true,
     "directories": {
       "output": "dist",
