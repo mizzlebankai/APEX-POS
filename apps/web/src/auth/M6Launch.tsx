@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { supabaseConfiguration } from "../lib/supabase";
 
 type Readiness = {
   backup_restore: string;
@@ -39,6 +40,12 @@ type GateEvidence = {
   executed_at: string;
 };
 
+function localDateTimeInput(date: Date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 export function M6Launch({
   client,
   tenantId,
@@ -61,6 +68,12 @@ export function M6Launch({
   const [message, setMessage] = useState("");
   const [reload, setReload] = useState(0);
   const canManage = ["owner", "admin", "manager", "accountant"].includes(role);
+  const projectRef = supabaseConfiguration?.url.match(
+    /^https:\/\/([^.]+)\.supabase\.co(?:\/|$)/,
+  )?.[1];
+  const backupSettingsUrl = projectRef
+    ? `https://supabase.com/dashboard/project/${projectRef}/database/backups`
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -299,6 +312,9 @@ export function M6Launch({
   const launchGatesPassed = passedGates.every(
     (gate) => defaultReadiness[gate] === "passed",
   );
+  const latestBackupEvidence = gateEvidence.find(
+    (item) => item.gate === "backup_restore",
+  );
   const canGo =
     launchGatesPassed &&
     passedGateEvidence &&
@@ -354,6 +370,95 @@ export function M6Launch({
               </li>
             </ul>
           </div>
+
+          <section className="m6-panel m6-backup-panel" aria-labelledby="m6-backup-title">
+            <div className="m6-backup-heading">
+              <div>
+                <div className="card-kicker">M6 · RECOVERY DRILL</div>
+                <h3 id="m6-backup-title">Backup &amp; restore</h3>
+              </div>
+              <span className={`m6-evidence-status m6-evidence-${latestBackupEvidence?.status ?? "not_started"}`}>
+                {latestBackupEvidence?.status ?? "not started"}
+              </span>
+            </div>
+            <p className="m6-backup-safety">
+              This screen guides and records the drill; it does not run a backup
+              or restore. Restore only into an isolated project or branch, never
+              over production.
+            </p>
+            <div className="m6-backup-workflow">
+              <div className="m6-backup-steps">
+                <h4>Run the drill</h4>
+                <ol>
+                  <li>Create a Supabase backup and note its timestamp.</li>
+                  <li>Restore it to an isolated project or branch.</li>
+                  <li>Verify migrations, tenant, branch, product, stock movement, and completed sale.</li>
+                  <li>Record the evidence location and outcome.</li>
+                </ol>
+                {backupSettingsUrl ? (
+                  <a
+                    className="outline-button m6-backup-link"
+                    href={backupSettingsUrl}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    Open Supabase backup settings
+                  </a>
+                ) : (
+                  <p className="m6-backup-safety">
+                    Open this project’s Database → Backups page in the Supabase dashboard.
+                  </p>
+                )}
+                {latestBackupEvidence && (
+                  <p className="m6-backup-last-result">
+                    Latest: {latestBackupEvidence.executor_name} ·{" "}
+                    {new Date(latestBackupEvidence.executed_at).toLocaleString()}
+                    {" — "}{latestBackupEvidence.evidence}
+                  </p>
+                )}
+              </div>
+              <form className="m6-backup-evidence" onSubmit={saveEvidence}>
+                <input name="gate" type="hidden" value="backup_restore" />
+                <h4>Record drill result</h4>
+                <label>
+                  Result
+                  <select name="status" defaultValue="passed">
+                    <option value="passed">Passed</option>
+                    <option value="failed">Failed</option>
+                    <option value="blocked">Blocked</option>
+                  </select>
+                </label>
+                <label>
+                  Executor name
+                  <input autoComplete="name" name="executor_name" required />
+                </label>
+                <label>
+                  Executed at
+                  <input
+                    defaultValue={localDateTimeInput(new Date())}
+                    name="executed_at"
+                    type="datetime-local"
+                    required
+                  />
+                </label>
+                <label>
+                  Evidence / restore checks
+                  <textarea
+                    name="evidence"
+                    placeholder="Backup timestamp, isolated restore project, migrations and records verified, evidence link"
+                    required
+                  />
+                </label>
+                <button
+                  className="auth-button"
+                  disabled={!isOnline || !canManage || working}
+                  type="submit"
+                >
+                  Record backup &amp; restore result
+                </button>
+              </form>
+            </div>
+          </section>
 
           <form className="m6-panel" onSubmit={saveReadiness}>
             <h3>Launch gates</h3>
@@ -456,11 +561,10 @@ export function M6Launch({
           </form>
 
           <form className="m6-panel" onSubmit={saveEvidence}>
-            <h3>Gate evidence</h3>
+            <h3>Other gate evidence</h3>
             <label>
               Gate
               <select name="gate" required>
-                <option value="backup_restore">Backup / restore</option>
                 <option value="offline_sync_chaos">Offline / sync chaos</option>
                 <option value="accessibility">Accessibility</option>
                 <option value="incident_drill">Incident drill</option>
