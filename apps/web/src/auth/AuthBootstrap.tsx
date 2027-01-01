@@ -4,6 +4,7 @@ import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOf
 import { AuthGate } from "./AuthGate";
 import {
   createSupabaseClient,
+  getAuthRedirectUrl,
   legacySupabaseStorageKey,
   requestMagicLink,
   supabaseConfiguration,
@@ -133,7 +134,7 @@ export function AuthBootstrap() {
     setMessage("");
     setSendingEmail(true);
     try {
-      await requestMagicLink(email, window.location.origin);
+      await requestMagicLink(email, getAuthRedirectUrl());
       setMessage(
         `A secure sign-in link has been sent to ${email.trim()}. After opening it, unlock or set up this device to continue.`,
       );

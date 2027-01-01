@@ -2,5 +2,61 @@
   "name": "@apex/desktop",
   "private": true,
   "version": "0.1.0",
-  "type": "module"
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "dev": "electron .",
+    "build": "npm run build:web",
+    "build:web": "npm --workspace @apex/web run build",
+    "dist": "npm run build:web && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.apexlabs.pos",
+    "productName": "APEX POS",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "resources"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../web/dist",
+        "to": "apex-web",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "resources/icon.ico",
+      "artifactName": "APEX-POS-Setup-${version}-${arch}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "APEX POS"
+    },
+    "protocols": [
+      {
+        "name": "APEX POS authentication",
+        "schemes": [
+          "apex-pos"
+        ]
+      }
+    ]
+  }
 }

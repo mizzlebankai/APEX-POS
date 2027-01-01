@@ -16,6 +16,15 @@ export const supabaseConfiguration =
     ? { url: supabaseUrl, publishableKey: supabasePublishableKey }
     : null;
 
+export function getAuthRedirectUrl() {
+  return (
+    window.apexDesktop?.authRedirectUrl ??
+    (window.location.protocol === "apex-app:"
+      ? "apex-pos://auth/callback"
+      : window.location.origin)
+  );
+}
+
 export function legacySupabaseStorageKey(url: string) {
   const baseUrl = new URL(url);
   return `sb-${baseUrl.hostname.split(".")[0]}-auth-token`;

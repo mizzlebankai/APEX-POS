@@ -337,8 +337,7 @@ export function LiveBranchOverview({
             </p>
           )}
           <p className="live-data-note">
-            Sales totals aren’t shown yet; the current database foundation
-            doesn’t include checkout records.
+            Completed checkout totals are available in Sales history.
           </p>
         </>
       ) : null}

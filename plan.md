@@ -432,6 +432,28 @@ specification before implementation.
   tests and 14 payment tests passing. These are baseline checks, not substitute
   evidence for restore, 72-hour chaos, accessibility, incident, hardware, or
   branch-pilot gates.
+- **Desktop M6 pilot shell:** Added an Electron/NSIS Windows desktop package
+  for offline and device-link testing. The installer packages the built web app,
+  uses a persistent device-scoped local vault, and registers
+  `apex-pos://auth/callback` for magic-link return. The x64 installer is
+  `apps/desktop/dist/APEX-POS-Setup-0.1.0-x64.exe`; SHA-256 is
+  `7283CFA179E38D8DF0920ABCCE4E3D550FADF30E3D7D9E30019B9E6D41E26242`.
+- **Desktop blank-page fix:** Changed Vite asset paths to relative URLs and
+  added an `apex-app://` local protocol handler for Electron. The rebuilt
+  installer loads `apex-app://app/index.html` and keeps packaged assets inside
+  `resources/apex-web`. Rebuilt SHA-256:
+  `AD1EFD06D95FA6D140E925A4CFB39F719FCB107E5EF391D7208F9721DFD649BB`.
+- **Desktop auth routing:** Sign-in now selects the redirect from the client
+  origin (`apex-app:` for Electron, web origin for browsers), including when
+  the preload bridge is unavailable. Added `apex-pos://auth/callback` to the
+  production Supabase Auth allowlist without changing the production site URL
+  or other Auth settings. Rebuilt desktop installer SHA-256:
+  `78F761073C21D32CD854C890DCDA55998EBABD4B28EFBF52CD478DDAE3A521B0`.
+- **Sales History closeout:** Added a branch Sales History workspace section
+  with selected-date transaction totals, total sales, transaction count, cash,
+  Mobile Money, individual item lines, and payment allocations. This closes
+  the missing close-of-day transaction view while M6 real-world pilot evidence
+  remains the active launch gate.
 - **Release handoff:** The web build, 28 sync tests, 14 payment tests, and
   production endpoint are verified. All migrations match local and remote
   ledgers through `20261231000016`. Vercel is now connected to the GitHub

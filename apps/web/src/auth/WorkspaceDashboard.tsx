@@ -8,6 +8,7 @@ import { SyncCenter } from "./SyncCenter";
 import { M4Operations } from "./M4Operations";
 import { M5Reports } from "./M5Reports";
 import { M6Launch } from "./M6Launch";
+import { SalesHistory } from "./SalesHistory";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { BootstrapIcon } from "../components/BootstrapIcon";
 
@@ -32,6 +33,7 @@ export type WorkspaceTenant = {
 type DashboardSection =
   | "Overview"
   | "Point of sale"
+  | "Sales history"
   | "Catalog & inventory"
   | "Purchasing & operations"
   | "Reports & analytics"
@@ -236,6 +238,15 @@ export function WorkspaceDashboard({
               <span>Catalog & inventory</span>
             </button>
             <button
+              className={`nav-item ${section === "Sales history" ? "nav-item-active" : ""}`}
+              onClick={() => navigate("Sales history")}
+              aria-current={section === "Sales history" ? "page" : undefined}
+              type="button"
+            >
+              <BootstrapIcon name="sales" className="workspace-nav-icon" />
+              <span>Sales history</span>
+            </button>
+            <button
               className={`nav-item ${section === "Purchasing & operations" ? "nav-item-active" : ""}`}
               onClick={() => navigate("Purchasing & operations")}
               aria-current={
@@ -395,6 +406,10 @@ export function WorkspaceDashboard({
                       ? isOnline
                         ? "Complete branch-scoped cash and verified MTN Ghana MoMo sales."
                         : "Cash checkout requires a live stock check in this first slice."
+                    : section === "Sales history"
+                      ? isOnline
+                        ? "Review completed sales, close-of-day totals, and payment allocations."
+                        : "Sales history requires a live connection."
                     : section === "Purchasing & operations"
                       ? isOnline
                         ? "Manage suppliers, purchasing, transfers, expenses, and low stock."
@@ -538,6 +553,14 @@ export function WorkspaceDashboard({
               client={client}
               currencyCode={tenant.currency_code}
               localVault={localVault}
+              role={tenant.role}
+              tenantId={tenant.id}
+            />
+          ) : section === "Sales history" ? (
+            <SalesHistory
+              branchId={branch.id}
+              client={client}
+              currencyCode={tenant.currency_code}
               role={tenant.role}
               tenantId={tenant.id}
             />

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { TenantOnboarding } from "./TenantOnboarding";
+import { getAuthRedirectUrl } from "../lib/supabase";
 
 export function AuthGate({
   client,
@@ -66,7 +67,7 @@ export function AuthGate({
     try {
       const { error: signInError } = await client.auth.signInWithOtp({
         email: email.trim(),
-        options: { emailRedirectTo: window.location.origin },
+        options: { emailRedirectTo: getAuthRedirectUrl() },
       });
 
       if (signInError) {
