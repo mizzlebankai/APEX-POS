@@ -5,6 +5,9 @@ import { BranchCatalog } from "./BranchCatalog";
 import { LiveBranchOverview } from "./LiveBranchOverview";
 import { SaleCheckout } from "./SaleCheckout";
 import { SyncCenter } from "./SyncCenter";
+import { M4Operations } from "./M4Operations";
+import { M5Reports } from "./M5Reports";
+import { M6Launch } from "./M6Launch";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 export type WorkspaceBranch = {
@@ -29,6 +32,9 @@ type DashboardSection =
   | "Overview"
   | "Point of sale"
   | "Catalog & inventory"
+  | "Purchasing & operations"
+  | "Reports & analytics"
+  | "Launch readiness"
   | "Offline & sync";
 
 export function WorkspaceDashboard({
@@ -229,6 +235,39 @@ export function WorkspaceDashboard({
               <span>Catalog & inventory</span>
             </button>
             <button
+              className={`nav-item ${section === "Purchasing & operations" ? "nav-item-active" : ""}`}
+              onClick={() => navigate("Purchasing & operations")}
+              aria-current={
+                section === "Purchasing & operations" ? "page" : undefined
+              }
+              type="button"
+            >
+              <span className="workspace-nav-icon" aria-hidden="true">◆</span>
+              <span>Purchasing & operations</span>
+            </button>
+            <button
+              className={`nav-item ${section === "Reports & analytics" ? "nav-item-active" : ""}`}
+              onClick={() => navigate("Reports & analytics")}
+              aria-current={
+                section === "Reports & analytics" ? "page" : undefined
+              }
+              type="button"
+            >
+              <span className="workspace-nav-icon" aria-hidden="true">▥</span>
+              <span>Reports & analytics</span>
+            </button>
+            <button
+              className={`nav-item ${section === "Launch readiness" ? "nav-item-active" : ""}`}
+              onClick={() => navigate("Launch readiness")}
+              aria-current={
+                section === "Launch readiness" ? "page" : undefined
+              }
+              type="button"
+            >
+              <span className="workspace-nav-icon" aria-hidden="true">◎</span>
+              <span>Launch readiness</span>
+            </button>
+            <button
               className={`nav-item ${section === "Offline & sync" ? "nav-item-active" : ""}`}
               onClick={() => navigate("Offline & sync")}
               aria-current={section === "Offline & sync" ? "page" : undefined}
@@ -354,9 +393,21 @@ export function WorkspaceDashboard({
                       ? isOnline
                         ? "Complete branch-scoped cash and verified MTN Ghana MoMo sales."
                         : "Cash checkout requires a live stock check in this first slice."
-                    : isOnline
-                      ? "Review queued stock adjustments, retries, and conflicts."
-                      : "Review encrypted local stock work; sync actions resume when online."}
+                    : section === "Purchasing & operations"
+                      ? isOnline
+                        ? "Manage suppliers, purchasing, transfers, expenses, and low stock."
+                        : "M4 operations require a live connection."
+                    : section === "Reports & analytics"
+                      ? isOnline
+                        ? "Review live KPIs, reports, exports, and launch profiles."
+                        : "Reports require a live connection."
+                    : section === "Launch readiness"
+                      ? isOnline
+                        ? "Record hardening checks, hardware compatibility, and pilot sign-off."
+                        : "Launch readiness requires a live connection."
+                      : isOnline
+                        ? "Review queued stock adjustments, retries, and conflicts."
+                        : "Review encrypted local stock work; sync actions resume when online."}
               </p>
             </div>
           </section>
@@ -484,6 +535,31 @@ export function WorkspaceDashboard({
               branchId={branch.id}
               client={client}
               currencyCode={tenant.currency_code}
+              localVault={localVault}
+              role={tenant.role}
+              tenantId={tenant.id}
+            />
+          ) : section === "Purchasing & operations" ? (
+            <M4Operations
+              branchId={branch.id}
+              branches={tenant.branches}
+              client={client}
+              currencyCode={tenant.currency_code}
+              role={tenant.role}
+              tenantId={tenant.id}
+            />
+          ) : section === "Reports & analytics" ? (
+            <M5Reports
+              branchId={branch.id}
+              client={client}
+              currencyCode={tenant.currency_code}
+              role={tenant.role}
+              tenantId={tenant.id}
+            />
+          ) : section === "Launch readiness" ? (
+            <M6Launch
+              branchId={branch.id}
+              client={client}
               role={tenant.role}
               tenantId={tenant.id}
             />

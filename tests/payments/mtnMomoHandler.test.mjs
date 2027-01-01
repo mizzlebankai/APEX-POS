@@ -27,6 +27,7 @@ function makeHandler({
     status: "PENDING",
   },
   requestError,
+  configurationError,
 } = {}) {
   const calls = [];
   const authenticatedClient = {
@@ -57,6 +58,9 @@ function makeHandler({
     },
   };
   const paymentClient = {
+    ensureConfigured() {
+      if (configurationError) throw configurationError;
+    },
     async requestToPay(request) {
       calls.push({ method: "requestToPay", request });
       if (requestError) throw requestError;
@@ -98,6 +102,28 @@ test("requires a valid bearer token before handling payment data", async () => {
   assert.equal(missing.status, 401);
   const invalid = await handler(post({ action: "start" }, "invalid-token"));
   assert.equal(invalid.status, 401);
+  assert.equal(calls.some((call) => call.method === "prepare_momo_payment"), false);
+});
+
+test("does not reserve stock before MTN sandbox secrets are configured", async () => {
+  const { handler, calls } = makeHandler({
+    configurationError: new Error("missing MTN credentials"),
+  });
+  const response = await handler(
+    post({
+      action: "start",
+      saleId,
+      tenantId,
+      branchId,
+      lines: [{ product_id: "a-product", quantity: "2.000" }],
+      msisdn: "0241234567",
+    }),
+  );
+  assert.equal(response.status, 503);
+  assert.equal(
+    (await response.json()).error,
+    "MTN sandbox credentials are not configured on the server.",
+  );
   assert.equal(calls.some((call) => call.method === "prepare_momo_payment"), false);
 });
 

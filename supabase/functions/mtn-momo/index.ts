@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createMtnMomoClient } from "../../../apps/api/src/payments/mtnMomo.mjs";
+import type { MtnMomoRequest } from "../../../apps/api/src/payments/mtnMomo.d.mts";
 import { createMtnMomoHandler } from "../../../apps/api/src/payments/mtnMomoHandler.mjs";
 
 function requiredEnvironmentValue(name: string) {
@@ -19,14 +20,32 @@ const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
     persistSession: false,
   },
 });
-const paymentClient = createMtnMomoClient({
-  env: {
-    MTN_MOMO_API_KEY: Deno.env.get("MTN_MOMO_API_KEY"),
-    MTN_MOMO_API_USER: Deno.env.get("MTN_MOMO_API_USER"),
-    MTN_MOMO_ENVIRONMENT: Deno.env.get("MTN_MOMO_ENVIRONMENT"),
-    MTN_MOMO_SUBSCRIPTION_KEY: Deno.env.get("MTN_MOMO_SUBSCRIPTION_KEY"),
+const mtnEnvironment = {
+  MTN_MOMO_API_KEY: Deno.env.get("MTN_MOMO_API_KEY"),
+  MTN_MOMO_API_USER: Deno.env.get("MTN_MOMO_API_USER"),
+  MTN_MOMO_ENVIRONMENT: Deno.env.get("MTN_MOMO_ENVIRONMENT"),
+  MTN_MOMO_SUBSCRIPTION_KEY: Deno.env.get("MTN_MOMO_SUBSCRIPTION_KEY"),
+};
+let configuredPaymentClient: ReturnType<typeof createMtnMomoClient> | undefined;
+
+function getPaymentClient() {
+  if (!configuredPaymentClient) {
+    configuredPaymentClient = createMtnMomoClient({ env: mtnEnvironment });
+  }
+  return configuredPaymentClient;
+}
+
+const paymentClient = {
+  ensureConfigured() {
+    getPaymentClient();
   },
-});
+  requestToPay(request: MtnMomoRequest) {
+    return getPaymentClient().requestToPay(request);
+  },
+  getPaymentStatus(referenceId: string) {
+    return getPaymentClient().getPaymentStatus(referenceId);
+  },
+};
 
 Deno.serve(
   createMtnMomoHandler({

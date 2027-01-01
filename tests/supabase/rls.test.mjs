@@ -1098,4 +1098,323 @@ const { error: directSaleInsertError } = await ownerA.client
   });
 assert.ok(directSaleInsertError, "Sales must be created only through the RPC.");
 
+const { data: supplierId, error: supplierError } = await ownerA.client.rpc(
+  "create_supplier",
+  {
+    p_tenant_id: tenantA,
+    p_code: `SUP-${randomUUID().slice(0, 6).toUpperCase()}`,
+    p_name: "CI Supplier",
+    p_phone: null,
+    p_email: null,
+    p_address: null,
+  },
+);
+assert.ifError(supplierError);
+assert.ok(supplierId);
+
+const { error: foreignSupplierError } = await ownerB.client.rpc(
+  "create_supplier",
+  {
+    p_tenant_id: tenantA,
+    p_code: "FOREIGN",
+    p_name: "Foreign Supplier",
+  },
+);
+assert.ok(foreignSupplierError, "Another tenant must not create suppliers.");
+
+const { data: purchaseId, error: purchaseError } = await ownerA.client.rpc(
+  "create_purchase_order",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_supplier_id: supplierId,
+    p_reference: "CI-PO",
+    p_notes: null,
+    p_lines: [{ product_id: productA, quantity: 3, unit_cost: 2 }],
+  },
+);
+assert.ifError(purchaseError);
+assert.ok(purchaseId);
+
+const { data: receivedPurchaseId, error: partialReceiptError } =
+  await ownerA.client.rpc("receive_purchase", {
+    p_purchase_id: purchaseId,
+    p_receipt_lines: [{ product_id: productA, quantity: 1 }],
+  });
+assert.ifError(partialReceiptError);
+assert.equal(receivedPurchaseId, purchaseId);
+
+const { data: purchaseStatus, error: purchaseStatusError } = await ownerA.client
+  .from("purchase_orders")
+  .select("status")
+  .eq("id", purchaseId)
+  .single();
+assert.ifError(purchaseStatusError);
+assert.equal(purchaseStatus.status, "partial");
+
+const { data: transferId, error: transferError } = await ownerA.client.rpc(
+  "create_branch_transfer",
+  {
+    p_tenant_id: tenantA,
+    p_from_branch_id: branchA1,
+    p_to_branch_id: branchA2,
+    p_reference: "CI-TR",
+    p_notes: null,
+    p_lines: [{ product_id: productA, quantity: 2 }],
+  },
+);
+assert.ifError(transferError);
+assert.ok(transferId);
+
+const { data: receivedTransferId, error: transferReceiptError } =
+  await ownerA.client.rpc("receive_branch_transfer", {
+    p_transfer_id: transferId,
+    p_receipt_lines: [{ product_id: productA, quantity: 1 }],
+  });
+assert.ifError(transferReceiptError);
+assert.equal(receivedTransferId, transferId);
+
+const { data: discrepancyTransfer, error: discrepancyTransferError } =
+  await ownerA.client
+    .from("branch_transfers")
+    .select("status, discrepancy")
+    .eq("id", transferId)
+    .single();
+assert.ifError(discrepancyTransferError);
+assert.equal(discrepancyTransfer.status, "discrepancy");
+
+const { error: unauthorizedResolveError } = await cashier.client.rpc(
+  "resolve_branch_transfer",
+  {
+    p_transfer_id: transferId,
+    p_action: "accept_shortage",
+    p_notes: null,
+  },
+);
+assert.ok(
+  unauthorizedResolveError,
+  "Cashiers must not resolve branch transfer discrepancies.",
+);
+
+const { data: resolvedTransferId, error: resolveError } =
+  await ownerA.client.rpc("resolve_branch_transfer", {
+    p_transfer_id: transferId,
+    p_action: "restore_missing",
+    p_notes: "CI discrepancy restored",
+  });
+assert.ifError(resolveError);
+assert.equal(resolvedTransferId, transferId);
+
+const { data: sessionId, error: openSessionError } = await ownerA.client.rpc(
+  "open_cash_session",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_opening_float: 100,
+    p_notes: "CI session",
+  },
+);
+assert.ifError(openSessionError);
+assert.ok(sessionId);
+
+const { error: duplicateOpenError } = await ownerA.client.rpc(
+  "open_cash_session",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_opening_float: 50,
+  },
+);
+assert.ok(duplicateOpenError, "Only one cash session may be open per branch.");
+
+const { data: sessionSaleId, error: sessionSaleError } =
+  await ownerA.client.rpc("complete_sale", {
+    p_sale_id: randomUUID(),
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_lines: [{ product_id: productA, quantity: "1.000" }],
+    p_payments: [{ method: "cash", amount: "2.5000" }],
+  });
+assert.ifError(sessionSaleError);
+assert.ok(sessionSaleId);
+
+const { data: attachedSaleId, error: attachSaleError } =
+  await ownerA.client.rpc("attach_sale_to_cash_session", {
+    p_sale_id: sessionSaleId,
+    p_session_id: sessionId,
+  });
+assert.ifError(attachSaleError);
+assert.equal(attachedSaleId, sessionSaleId);
+
+const { data: closedSessionId, error: closeSessionError } =
+  await ownerA.client.rpc("close_cash_session", {
+    p_session_id: sessionId,
+    p_counted_cash: 102.5,
+    p_notes: "CI close",
+  });
+assert.ifError(closeSessionError);
+assert.equal(closedSessionId, sessionId);
+
+const { data: closedSession, error: closedSessionReadError } =
+  await ownerA.client
+    .from("cash_sessions")
+    .select("status, opening_float, expected_cash, counted_cash, difference")
+    .eq("id", sessionId)
+    .single();
+assert.ifError(closedSessionReadError);
+assert.equal(closedSession.status, "closed");
+assert.equal(Number(closedSession.opening_float), 100);
+assert.equal(Number(closedSession.expected_cash), 102.5);
+assert.equal(Number(closedSession.counted_cash), 102.5);
+assert.equal(Number(closedSession.difference), 0);
+
+const { error: foreignCashSessionError } = await ownerB.client.rpc(
+  "open_cash_session",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_opening_float: 10,
+  },
+);
+assert.ok(foreignCashSessionError, "Another tenant must not open this branch session.");
+
+const { data: simpleProfile, error: simpleProfileError } =
+  await ownerA.client.rpc("set_launch_profile", {
+    p_tenant_id: tenantA,
+    p_profile: "simple_stock",
+    p_simple_stock_mode: true,
+  });
+assert.ifError(simpleProfileError);
+assert.equal(simpleProfile, "simple_stock");
+
+const { data: simpleCertification, error: simpleCertificationError } =
+  await ownerA.client.rpc("certify_launch_profile", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_profile: "simple_stock",
+    p_simple_stock_mode: true,
+  });
+assert.ifError(simpleCertificationError);
+assert.equal(simpleCertification.status, "certified");
+
+const beforeUpgrade = await ownerA.client.rpc("get_branch_inventory", {
+  p_tenant_id: tenantA,
+  p_branch_id: branchA1,
+});
+assert.ifError(beforeUpgrade.error);
+
+const { data: upgradedProfile, error: upgradeError } =
+  await ownerA.client.rpc("upgrade_simple_stock_to_full_pos", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+  });
+assert.ifError(upgradeError);
+assert.equal(upgradedProfile.profile, "retail");
+assert.equal(upgradedProfile.simple_stock_mode, false);
+assert.equal(upgradedProfile.migration_required, false);
+
+const afterUpgrade = await ownerA.client.rpc("get_branch_inventory", {
+  p_tenant_id: tenantA,
+  p_branch_id: branchA1,
+});
+assert.ifError(afterUpgrade.error);
+assert.deepEqual(
+  afterUpgrade.data,
+  beforeUpgrade.data,
+  "Simple Stock upgrade must preserve branch inventory data.",
+);
+
+const { data: retailCertification, error: retailCertificationError } =
+  await ownerA.client.rpc("certify_launch_profile", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_profile: "retail",
+    p_simple_stock_mode: false,
+  });
+assert.ifError(retailCertificationError);
+assert.equal(retailCertification.status, "certified");
+
+const { data: specialistCertification, error: specialistCertificationError } =
+  await ownerA.client.rpc("certify_launch_profile", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_profile: "pharmacy",
+    p_simple_stock_mode: false,
+  });
+assert.ifError(specialistCertificationError);
+assert.equal(specialistCertification.status, "blocked");
+
+const { error: cashierCertificationError } = await cashier.client.rpc(
+  "certify_launch_profile",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_profile: "retail",
+    p_simple_stock_mode: false,
+  },
+);
+assert.ok(
+  cashierCertificationError,
+  "Cashiers must not certify launch profiles.",
+);
+
+const { error: prematureGoError } = await ownerA.client.rpc(
+  "update_launch_readiness",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_backup_restore: "passed",
+    p_offline_sync_chaos: "passed",
+    p_accessibility: "passed",
+    p_incident_drill: "passed",
+    p_pilot: "passed",
+    p_go_no_go: "go",
+  },
+);
+assert.ok(
+  prematureGoError,
+  "Go must be rejected until recorded evidence exists for every gate.",
+);
+
+const gate = "backup_restore";
+const { data: evidenceId, error: evidenceError } =
+  await ownerA.client.rpc("record_launch_gate_evidence", {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_gate: gate,
+    p_status: "passed",
+    p_evidence: "CI restore drill evidence",
+    p_executor_name: "CI executor",
+    p_executed_at: new Date().toISOString(),
+  });
+assert.ifError(evidenceError);
+assert.ok(evidenceId);
+
+const { data: evidenceRows, error: evidenceReadError } =
+  await ownerA.client
+    .from("launch_gate_evidence")
+    .select("gate, status")
+    .eq("id", evidenceId)
+    .eq("tenant_id", tenantA);
+assert.ifError(evidenceReadError);
+assert.equal(evidenceRows.length, 1);
+assert.equal(evidenceRows[0].gate, gate);
+assert.equal(evidenceRows[0].status, "passed");
+
+const { error: foreignEvidenceError } = await ownerB.client.rpc(
+  "record_launch_gate_evidence",
+  {
+    p_tenant_id: tenantA,
+    p_branch_id: branchA1,
+    p_gate: "incident_drill",
+    p_status: "passed",
+    p_evidence: "Foreign evidence",
+    p_executor_name: "Foreign executor",
+  },
+);
+assert.ok(
+  foreignEvidenceError,
+  "Another tenant must not record launch evidence.",
+);
+
 console.log("Supabase RLS integration tests passed.");

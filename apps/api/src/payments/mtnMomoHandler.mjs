@@ -104,6 +104,14 @@ export function createMtnMomoHandler({
       return jsonResponse(401, { error: "A valid user session is required." });
     }
 
+    try {
+      paymentClient.ensureConfigured?.();
+    } catch {
+      return jsonResponse(503, {
+        error: "MTN sandbox credentials are not configured on the server.",
+      });
+    }
+
     const contentLength = Number(request.headers.get("Content-Length") ?? 0);
     if (contentLength > MAX_BODY_BYTES) {
       return jsonResponse(413, { error: "The payment request is too large." });

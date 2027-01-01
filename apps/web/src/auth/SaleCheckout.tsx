@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
+import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
+import { SaleOutbox } from "../../../../packages/sync/src/saleOutbox.mjs";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 
 type InventoryItem = {
@@ -40,6 +43,15 @@ type PendingMomoPayment = {
   lines: { product_id: string; quantity: string }[];
 };
 
+type Receipt = {
+  saleId: string;
+  currencyCode: string;
+  lines: CartLine[];
+  payments: { method: string; amount: number }[];
+  total: number;
+  createdAt: string;
+};
+
 function formatAmount(value: number, currencyCode: string) {
   return `${currencyCode} ${new Intl.NumberFormat(undefined, {
     minimumFractionDigits: 2,
@@ -51,14 +63,25 @@ function lineTotal(line: CartLine) {
   return Math.round(line.quantity * Number(line.unit_price) * 10000) / 10000;
 }
 
+function escapeHtml(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
 export function SaleCheckout({
   client,
+  localVault,
   tenantId,
   branchId,
   currencyCode,
   role,
 }: {
   client: SupabaseClient;
+  localVault: EncryptedSessionStorage;
   tenantId: string;
   branchId: string;
   currencyCode: string;
@@ -85,12 +108,41 @@ export function SaleCheckout({
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "mobile_money">(
     "cash",
   );
+  const [splitCash, setSplitCash] = useState(false);
+  const [cashTender1, setCashTender1] = useState("");
+  const [cashTender2, setCashTender2] = useState("");
+  const [queuedSales, setQueuedSales] = useState<
+    { saleId: string; createdAt: string; lastError: string | null }[]
+  >([]);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [openCashSessionId, setOpenCashSessionId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [saleError, setSaleError] = useState("");
   const [saleMessage, setSaleMessage] = useState("");
   const submissionInFlight = useRef(false);
   const isOnline = useNetworkStatus();
   const canCheckout = ["owner", "admin", "manager", "cashier"].includes(role);
+  const offlineStore = useMemo(
+    () => new EncryptedOfflineStore({ vault: localVault }),
+    [localVault],
+  );
+  const scope = useMemo(
+    () => ({
+      tenantId,
+      branchId,
+      deviceId: localVault.deviceId,
+    }),
+    [branchId, localVault.deviceId, tenantId],
+  );
+  const lockManager =
+    typeof navigator === "undefined" ? undefined : navigator.locks;
+  const saleOutbox = useMemo(
+    () =>
+      lockManager
+        ? new SaleOutbox({ store: offlineStore, scope, lockManager })
+        : null,
+    [lockManager, offlineStore, scope],
+  );
 
   useEffect(() => {
     let active = true;
@@ -99,11 +151,52 @@ export function SaleCheckout({
 
     async function loadInventory() {
       if (!navigator.onLine) {
-        if (active) {
-          setLoadError(
-            "Checkout needs a live inventory check. Offline sales are not enabled yet.",
+        try {
+          const cached = await offlineStore.get(
+            scope,
+            "branch-inventory",
+            "current",
           );
-          setLoadState("error");
+          if (cached === null) {
+            throw new Error(
+              "No encrypted inventory snapshot is available. Connect once and refresh inventory.",
+            );
+          }
+          if (!Array.isArray(cached)) {
+            throw new Error("The encrypted inventory snapshot is invalid.");
+          }
+          const queued = saleOutbox ? await saleOutbox.load() : [];
+          const reserved = new Map<string, number>();
+          queued.forEach((sale) =>
+            sale.lines.forEach((line) => {
+              reserved.set(
+                line.product_id,
+                (reserved.get(line.product_id) ?? 0) + Number(line.quantity),
+              );
+            }),
+          );
+          const items = cached.map((item: InventoryItem) => ({
+            ...item,
+            quantity_on_hand:
+              Math.max(
+                0,
+                Number(item.quantity_on_hand) -
+                  (reserved.get(item.product_id) ?? 0),
+              ).toFixed(3),
+          }));
+          if (active) {
+            setInventory(items);
+            setLoadState("ready");
+          }
+        } catch (error) {
+          if (active) {
+            setLoadError(
+              error instanceof Error
+                ? error.message
+                : "Unable to load encrypted inventory.",
+            );
+            setLoadState("error");
+          }
         }
         return;
       }
@@ -133,6 +226,16 @@ export function SaleCheckout({
           setInventory(items);
           setLoadState("ready");
         }
+        try {
+          await offlineStore.put(
+            scope,
+            "branch-inventory",
+            "current",
+            items,
+          );
+        } catch {
+          // Checkout remains usable online if cache persistence fails.
+        }
       } catch (error) {
         if (active) {
           setLoadError(
@@ -146,6 +249,126 @@ export function SaleCheckout({
     }
 
     void loadInventory();
+    return () => {
+      active = false;
+    };
+  }, [
+    branchId,
+    client,
+    isOnline,
+    offlineStore,
+    reloadCount,
+    saleOutbox,
+    scope,
+    tenantId,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function reconcileQueue() {
+      if (!saleOutbox) {
+        if (active) setQueuedSales([]);
+        return;
+      }
+      try {
+        const queue = await saleOutbox.load();
+        if (active) {
+          setQueuedSales(
+            queue.map((sale) => ({
+              saleId: sale.saleId,
+              createdAt: sale.createdAt,
+              lastError: sale.lastError,
+            })),
+          );
+        }
+        if (!navigator.onLine) return;
+        for (const sale of queue) {
+          if (!active) return;
+          try {
+            const { data, error } = await client.rpc("complete_sale", {
+              p_sale_id: sale.saleId,
+              p_tenant_id: sale.tenantId,
+              p_branch_id: sale.branchId,
+              p_lines: sale.lines,
+              p_payments: sale.payments,
+            });
+            if (error) throw new Error(error.message);
+            if (data !== sale.saleId) {
+              throw new Error("The server returned an unexpected sale identifier.");
+            }
+            if (openCashSessionId) {
+              const { error: attachError } = await client.rpc(
+                "attach_sale_to_cash_session",
+                {
+                  p_sale_id: sale.saleId,
+                  p_session_id: openCashSessionId,
+                },
+              );
+              if (attachError) throw new Error(attachError.message);
+            }
+            await saleOutbox.remove(sale.saleId);
+          } catch (syncError) {
+            await saleOutbox.markError(
+              sale.saleId,
+              syncError instanceof Error
+                ? syncError.message
+                : "The queued sale could not be synchronized.",
+            );
+          }
+        }
+        if (active) {
+          const remaining = await saleOutbox.load();
+          setQueuedSales(
+            remaining.map((sale) => ({
+              saleId: sale.saleId,
+              createdAt: sale.createdAt,
+              lastError: sale.lastError,
+            })),
+          );
+          if (queue.length > 0 && remaining.length < queue.length) {
+            setReloadCount((count) => count + 1);
+            setSaleMessage("Queued offline sales were synchronized.");
+          }
+        }
+      } catch (error) {
+        if (active) {
+          setSaleError(
+            error instanceof Error
+              ? error.message
+              : "The offline sale queue could not be opened.",
+          );
+        }
+      }
+    }
+
+    void reconcileQueue();
+    return () => {
+      active = false;
+    };
+  }, [client, isOnline, openCashSessionId, reloadCount, saleOutbox]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadOpenSession() {
+      if (!navigator.onLine) return;
+      try {
+        const { data, error } = await client
+          .from("cash_sessions")
+          .select("id")
+          .eq("tenant_id", tenantId)
+          .eq("branch_id", branchId)
+          .eq("status", "open")
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        if (active) setOpenCashSessionId(data?.id ?? null);
+      } catch {
+        if (active) setOpenCashSessionId(null);
+      }
+    }
+
+    void loadOpenSession();
     return () => {
       active = false;
     };
@@ -259,8 +482,9 @@ export function SaleCheckout({
     momoDraft !== null;
   const canSubmit =
     canCheckout &&
-    isOnline &&
     loadState === "ready" &&
+    (isOnline || saleOutbox !== null) &&
+    (paymentMethod !== "cash" ? isOnline : true) &&
     (paymentMethod === "cash" ||
       (pendingMomoState === "ready" && pendingMomoPayments.length === 0)) &&
     cart.length > 0 &&
@@ -310,8 +534,8 @@ export function SaleCheckout({
       setSaleError("Your role does not have permission to complete sales.");
       return;
     }
-    if (!navigator.onLine || loadState !== "ready") {
-      setSaleError("Reconnect and refresh inventory before completing a sale.");
+    if (loadState !== "ready") {
+      setSaleError("Load the live or cached inventory before completing a sale.");
       return;
     }
     if (cart.length === 0) {
@@ -322,6 +546,31 @@ export function SaleCheckout({
     if (paymentMethod === "mobile_money") {
       await startMomoPayment();
       return;
+    }
+
+    let payments: { method: "cash"; amount: string }[];
+    if (splitCash) {
+      const first = Number(cashTender1);
+      const second = Number(cashTender2);
+      if (
+        !Number.isFinite(first) ||
+        !Number.isFinite(second) ||
+        first < 0 ||
+        second < 0 ||
+        Math.round((first + second) * 10000) / 10000 !==
+          Math.round(total * 10000) / 10000
+      ) {
+        setSaleError(
+          "Split cash allocations must equal the sale total.",
+        );
+        return;
+      }
+      payments = [
+        { method: "cash" as const, amount: first.toFixed(4) },
+        { method: "cash" as const, amount: second.toFixed(4) },
+      ].filter((payment) => Number(payment.amount) > 0);
+    } else {
+      payments = [{ method: "cash", amount: total.toFixed(4) }];
     }
 
     const request =
@@ -335,13 +584,52 @@ export function SaleCheckout({
           product_id: line.product_id,
           quantity: line.quantity.toFixed(3),
         })),
-        payments: [{ method: "cash", amount: total.toFixed(4) }],
+        payments,
       } satisfies SaleRequest);
     submissionInFlight.current = true;
     setPendingSale(request);
     setSubmitting(true);
     let serverRejected = false;
     try {
+      if (!navigator.onLine) {
+        if (!saleOutbox) {
+          throw new Error(
+            "Cross-tab locking is unavailable, so this sale cannot be queued safely.",
+          );
+        }
+        await saleOutbox.enqueue({
+          saleId: request.id,
+          tenantId: request.tenantId,
+          branchId: request.branchId,
+          currencyCode: request.currencyCode,
+          lines: request.lines,
+          payments: request.payments,
+          createdAt: new Date().toISOString(),
+        });
+        setReceipt({
+          saleId: request.id,
+          currencyCode: request.currencyCode,
+          lines: cart.map((line) => ({ ...line })),
+          payments: request.payments.map((payment) => ({
+            method: payment.method,
+            amount: Number(payment.amount),
+          })),
+          total,
+          createdAt: new Date().toISOString(),
+        });
+        setSaleMessage(
+          `Sale ${request.id} queued offline for ${formatAmount(
+            total,
+            request.currencyCode,
+          )}. It will sync when this branch is online.`,
+        );
+        setPendingSale(null);
+        setCart([]);
+        setCashTender1("");
+        setCashTender2("");
+        setReloadCount((count) => count + 1);
+        return;
+      }
       const { data, error } = await client.rpc("complete_sale", {
         p_sale_id: request.id,
         p_tenant_id: request.tenantId,
@@ -359,6 +647,27 @@ export function SaleCheckout({
       if (data !== request.id) {
         throw new Error("The server returned an unexpected sale identifier.");
       }
+      if (openCashSessionId) {
+        const { error: attachError } = await client.rpc(
+          "attach_sale_to_cash_session",
+          {
+            p_sale_id: request.id,
+            p_session_id: openCashSessionId,
+          },
+        );
+        if (attachError) throw new Error(attachError.message);
+      }
+      setReceipt({
+        saleId: request.id,
+        currencyCode: request.currencyCode,
+        lines: cart.map((line) => ({ ...line })),
+        payments: request.payments.map((payment) => ({
+          method: payment.method,
+          amount: Number(payment.amount),
+        })),
+        total,
+        createdAt: new Date().toISOString(),
+      });
       setSaleMessage(
         `Sale ${request.id} completed for ${formatAmount(
           total,
@@ -662,7 +971,8 @@ export function SaleCheckout({
 
       {!isOnline && (
         <p className="offline-data-note" role="status">
-          Offline checkout is not enabled yet. No sale has been recorded.
+          Cached checkout is active. Cash sales are encrypted locally and sync
+          automatically when this branch reconnects.
         </p>
       )}
       {!canCheckout && (
@@ -797,6 +1107,68 @@ export function SaleCheckout({
               MTN Ghana Mobile Money
             </option>
           </select>
+          {paymentMethod === "cash" && (
+            <>
+              <label className="workspace-field-label">
+                <input
+                  checked={splitCash}
+                  disabled={cartLocked}
+                  onChange={(event) => {
+                    setSplitCash(event.target.checked);
+                    setCashTender1("");
+                    setCashTender2("");
+                  }}
+                  type="checkbox"
+                />{" "}
+                Split cash payment
+              </label>
+              {splitCash && (
+                <div className="sale-split-payments">
+                  <label className="workspace-field-label" htmlFor="cash-tender-1">
+                    CASH TENDER 1
+                  </label>
+                  <input
+                    className="sale-product-search"
+                    disabled={cartLocked}
+                    id="cash-tender-1"
+                    min="0"
+                    onChange={(event) => setCashTender1(event.target.value)}
+                    step="0.0001"
+                    type="number"
+                    value={cashTender1}
+                  />
+                  <label className="workspace-field-label" htmlFor="cash-tender-2">
+                    CASH TENDER 2
+                  </label>
+                  <input
+                    className="sale-product-search"
+                    disabled={cartLocked}
+                    id="cash-tender-2"
+                    min="0"
+                    onChange={(event) => setCashTender2(event.target.value)}
+                    step="0.0001"
+                    type="number"
+                    value={cashTender2}
+                  />
+                  <small>
+                    Remaining:{" "}
+                    {formatAmount(
+                      Math.max(
+                        0,
+                        Math.round(
+                          (total -
+                            (Number(cashTender1) || 0) -
+                            (Number(cashTender2) || 0)) *
+                            10000,
+                        ) / 10000,
+                      ),
+                      currencyCode,
+                    )}
+                  </small>
+                </div>
+              )}
+            </>
+          )}
           {paymentMethod === "mobile_money" && (
             <>
               <label className="workspace-field-label" htmlFor="momo-phone">
@@ -869,6 +1241,80 @@ export function SaleCheckout({
                 Cash sales remain available against the reserved stock balance.
               </p>
             )}
+          {queuedSales.length > 0 && (
+            <div className="sale-pending-payments" aria-live="polite">
+              <h4>{queuedSales.length} offline sale{queuedSales.length === 1 ? "" : "s"} queued</h4>
+              {queuedSales.map((sale) => (
+                <div key={sale.saleId}>
+                  <span>
+                    {sale.saleId.slice(0, 8)} · {new Date(sale.createdAt).toLocaleString()}
+                  </span>
+                  {sale.lastError && (
+                    <small>Sync failed: {sale.lastError}</small>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {receipt && (
+            <div className="sale-receipt" aria-label="Sale receipt">
+              <h4>Receipt · {receipt.saleId.slice(0, 8)}</h4>
+              <small>{new Date(receipt.createdAt).toLocaleString()}</small>
+              {receipt.lines.map((line) => (
+                <div className="sale-receipt-line" key={line.product_id}>
+                  <span>{line.quantity} × {line.name}</span>
+                  <strong>{formatAmount(lineTotal(line), receipt.currencyCode)}</strong>
+                </div>
+              ))}
+              <div className="sale-receipt-total">
+                <span>Total</span>
+                <strong>{formatAmount(receipt.total, receipt.currencyCode)}</strong>
+              </div>
+              {receipt.payments.map((payment, index) => (
+                <div className="sale-receipt-line" key={`${payment.method}-${index}`}>
+                  <span>{payment.method === "cash" ? "Cash" : payment.method}</span>
+                  <span>{formatAmount(payment.amount, receipt.currencyCode)}</span>
+                </div>
+              ))}
+              <button
+                className="outline-button"
+                onClick={() => {
+                  const printWindow = window.open("", "_blank", "width=420,height=700");
+                  if (!printWindow) return;
+                  const rows = receipt.lines
+                    .map(
+                      (line) =>
+                        `<tr><td>${line.quantity} × ${escapeHtml(line.name)}</td><td>${formatAmount(
+                          lineTotal(line),
+                          receipt.currencyCode,
+                        )}</td></tr>`,
+                    )
+                    .join("");
+                  const payments = receipt.payments
+                    .map(
+                      (payment) =>
+                        `<tr><td>${payment.method === "cash" ? "Cash" : payment.method}</td><td>${formatAmount(
+                          payment.amount,
+                          receipt.currencyCode,
+                        )}</td></tr>`,
+                    )
+                    .join("");
+                  printWindow.document.write(
+                    `<html><head><title>Receipt ${receipt.saleId}</title></head><body><h2>APEX POS</h2><p>${receipt.saleId}</p><p>${new Date(
+                      receipt.createdAt,
+                    ).toLocaleString()}</p><table>${rows}<tr><td><strong>Total</strong></td><td><strong>${formatAmount(
+                      receipt.total,
+                      receipt.currencyCode,
+                    )}</strong></td></tr>${payments}</table><script>window.onload=()=>window.print()<\\/script></body></html>`,
+                  );
+                  printWindow.document.close();
+                }}
+                type="button"
+              >
+                Print / reprint receipt
+              </button>
+            </div>
+          )}
           <button
             className="auth-button sale-complete-button"
             disabled={!canSubmit}
@@ -892,9 +1338,9 @@ export function SaleCheckout({
                     : "Request MTN payment"}
           </button>
           <p className="sale-checkout-note">
-            Cash and verified MTN Ghana Mobile Money are available online.
-            Split payments, discounts, receipts, and offline sale sync are not
-            enabled yet.
+            Cash, split-cash allocations, printable/reprintable receipts, and
+            encrypted offline cash-sale sync are available. MTN Ghana Mobile
+            Money remains online-only.
           </p>
         </div>
       </div>

@@ -12,7 +12,7 @@
     "build": "npm --workspace @apex/web run build",
     "preview": "npm --workspace @apex/web run preview --",
     "test:rls": "node tests/supabase/rls.test.mjs",
-    "test:sync": "node --test tests/sync/encryptedVault.test.mjs",
+    "test:sync": "node --test tests/sync/encryptedVault.test.mjs tests/sync/saleOutbox.test.mjs",
     "test:payments": "node --test tests/payments/mtnMomo.test.mjs tests/payments/mtnMomoHandler.test.mjs"
   },
   "devDependencies": {

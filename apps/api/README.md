@@ -27,9 +27,12 @@ the reservation; an ambiguous network result stays pending and must be
 reconciled with the same reference id. Do not mark a payment successful from
 the browser or treat the initial request acknowledgment as payment.
 
-Migration `20261231000008` is applied to APEX POS Production. The Edge Function
-is not yet deployed. Configure the MTN sandbox secrets, then deploy it with
-`supabase functions deploy mtn-momo`. Do not switch to production until MTN
-merchant onboarding and sandbox validation are complete. See the
+Migration `20261231000008` is applied to APEX POS Production, and the
+`mtn-momo` Edge Function is deployed with JWT verification enabled. MTN
+credentials are not configured yet, so authenticated payment requests return
+`503` without reserving stock. Deploy future function updates without Docker
+using `supabase functions deploy mtn-momo --use-api`. Configure the MTN sandbox
+secrets before testing checkout. Do not switch to production until MTN merchant
+onboarding and sandbox validation are complete. See the
 [MTN MoMo Collections API](https://momodeveloper.mtn.com/API-collections) for
 provider onboarding and environment requirements.

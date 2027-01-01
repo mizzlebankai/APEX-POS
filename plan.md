@@ -345,11 +345,88 @@ specification before implementation.
   tests. After the user said to proceed, migration `20261231000008` was applied
   to APEX POS Production. The remote ledger matches through version 8; a
   read-only query confirmed the payment table has RLS, all five RPCs exist, and
-  authenticated users have no direct table-select privilege. The Edge Function
-  is not deployed; no MTN credentials or live provider requests have been used.
-- **Next:** Configure MTN sandbox secrets in Supabase, deploy the Edge Function
-  and web build, then validate a complete payment with an MTN sandbox merchant
-  account. Do not enable production provider credentials before onboarding and
-  sandbox validation. The user is conducting the real 72-hour drill; M2 remains
-  pending that result. Receipts, split allocations, and durable offline sales
-  remain separate M3 work.
+  authenticated users have no direct table-select privilege. The `mtn-momo`
+  Edge Function is deployed to Production with JWT verification enabled using
+  the Supabase CLI API bundler (no Docker). MTN credentials are not configured;
+  authenticated requests return `503` before stock reservation. No live
+  provider request has been made. The web production build passes. Vercel
+  project `apex-pos` was created in `apex-labs5`; its Supabase URL and
+  publishable key are configured for Production, Preview, and Development. The
+  current checkout was deployed and verified READY at
+  `https://apex-pos-chi.vercel.app` (HTTP 200); Vercel Authentication
+  protection is disabled for the app. Supabase Auth's Site URL is set to the
+  Vercel domain, but the exact redirect allowlist still contains only the
+  localhost entry; the dashboard Add URL control did not respond during a
+  reported Supabase technical issue. Local changes configure GitHub Actions to
+  deploy after CI passes on `main`, but are not pushed. GitHub CLI 2.108.0 is
+  installed and authenticated, but repository variables and `VERCEL_TOKEN` are
+  not configured. Vercel CLI OAuth cannot mint a project-scoped token without
+  a classic account token. The user approved using a temporary classic token
+  only to mint the project-scoped deploy token and then revoke the classic
+  token; no token was created because Vercel requires dashboard setup.
+- **Next:** Add the Vercel URL to Supabase Auth's allowed redirects. To enable
+  automated deploys, create the temporary classic Vercel token in Account
+  Settings, use it to mint a project-scoped token, revoke the classic token,
+  push the local workflow, and configure `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`
+  as GitHub repository variables plus `VERCEL_TOKEN` as a repository secret.
+  Obtain MTN sandbox credentials, add them as Supabase Edge Function secrets,
+  then validate a complete payment with an MTN sandbox merchant account. Do
+  not enable production provider credentials before onboarding and sandbox
+  validation. The user is conducting the real 72-hour drill; M2 remains pending
+  that result. Receipts, split allocations, and durable offline sales remain
+  separate M3 work.
+- **M4 first slice:** Added supplier, purchase order, purchase receipt,
+  branch transfer, expense, and low-stock operations with tenant/branch RLS
+  and immutable stock ledger movements. Migration `20261231000009` applied to
+  APEX POS Production; remote migration history matches through version 9.
+  The web workspace now exposes a Purchasing & operations section for
+  suppliers, purchasing, low-stock visibility, branch dispatches, and expenses.
+  The web build passes and the 28 encrypted sync/sale tests pass. Full purchase
+  partial-receipt entry, transfer discrepancy resolution UI, cash-session
+  reconciliation, and automated M4 RLS tests remain for the next M4 slice.
+- **M4 completion slice:** Added partial purchase receipt entry, transfer
+  receipt/discrepancy resolution UI, restore-missing and accept-shortage
+  resolution actions, cash-session open/close/reconciliation, and sale
+  attachment to open cash sessions. Migrated through
+  `20261231000011_m4_rpc_lint_fixes.sql`; remote migration history matches
+  through version 11. Production UI is live at
+  `https://apex-pos-chi.vercel.app`. Web build, 28 sync tests, and 14 payment
+  tests pass. Automated M4 RLS cases are added to the RLS test suite; live
+  database lint remains blocked by an expired CLI database-login password,
+  while the unrelated Supabase extension pg_net lint issue is outside this
+  repository migration.
+- **M5 first slice:** Added live branch/date-filtered dashboard metrics,
+  permission-aware sales, stock, and expense reports, CSV exports, metric
+  definitions, and launch-profile configuration for Retail, Simple Stock,
+  Supermarket, Pharmacy, Restaurant, and Hospitality. Migration
+  `20261231000012_m5_dashboard_reports.sql` was applied to APEX POS
+  Production; remote migration history matches through version 12. The web
+  workspace exposes Reports & analytics. Web build plus 28 sync and 14 payment
+  tests pass. Profile acceptance tests, specialist certification, and
+  Simple Stock-to-full-POS upgrade verification remain M5 gate work.
+- **M5 gate completion:** Added profile certification records and acceptance
+  RPCs for Retail, Supermarket, and Simple Stock, with specialist profiles
+  explicitly blocked until beta. Added the no-data-migration Simple Stock to
+  Retail upgrade RPC and UI workflow. Migration
+  `20261231000013_m5_profile_gate.sql` applied; remote migrations match
+  through version 13. Web build plus 28 sync and 14 payment tests pass.
+- **M6 first slice:** Added audited launch-readiness records, hardware
+  compatibility tracking, pilot sign-offs, and a guarded go/no-go gate that
+  requires every hardening gate to pass. Migration
+  `20261231000014_m6_launch_readiness.sql` applied; remote migrations match
+  through version 14. Launch readiness is available in the workspace.
+- **M6 evidence gate:** Added launch-gate evidence records and runbooks for
+  backup/restore, offline/sync chaos, accessibility, incident drills, pilot,
+  hardware compatibility, and Go/No-Go review. Passed readiness statuses now
+  require evidence, and the Go RPC requires passed evidence for all five gates.
+  Migration `20261231000015_m6_drill_evidence.sql` applied; remote migrations
+  match through version 15. Production remains pending real restore, chaos,
+  accessibility, incident, hardware, and pilot evidence.
+- **Release handoff:** The web build, 28 sync tests, 14 payment tests, and
+  production endpoint are verified. All 16 migrations match local and remote
+  ledgers through `20261231000015`. Vercel is now connected to the GitHub
+  repository and the `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` variables are set.
+  `VERCEL_TOKEN` and live MTN Ghana sandbox/production credentials remain
+  account-owner actions. Manual restore, 72-hour offline, accessibility,
+  incident, hardware, and pilot evidence must be recorded in Launch readiness
+  before Go is selectable.
