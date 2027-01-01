@@ -56,7 +56,27 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to push release tag $tag." }
           }
 
-      - name: Build and publish Windows installer
-        run: npm run dist --workspace=@apex/desktop -- --publish always
+      - name: Build Windows installer
+        run: npm run dist --workspace=@apex/desktop -- --publish never
+
+      - name: Publish installer and update manifest
+        shell: pwsh
+        run: |
+          $package = Get-Content "apps/desktop/package.json" -Raw | ConvertFrom-Json
+          $version = $package.version
+          $tag = "v$version"
+          $installer = "apps/desktop/dist/APEX-POS-Setup-$version-x64.exe"
+          $assets = @($installer, "$installer.blockmap", "apps/desktop/dist/latest.yml")
+          foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) { throw "Release asset not found: $asset" }
+          }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title $version --notes "Windows desktop installer and auto-update manifest." --verify-tag --latest
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish release $tag." }
         env:
           GH_TOKEN: ${{ github.token }}
