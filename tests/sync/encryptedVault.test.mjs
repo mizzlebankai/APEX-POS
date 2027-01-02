@@ -456,8 +456,11 @@ test("stock outbox assigns durable ordered sequences and syncs idempotent events
   const [first, second] = await Promise.all([
     outbox.enqueue({
       productId: "product-1",
-      quantityDelta: 2,
+      quantityDelta: 24,
       reason: "receipt",
+      unitSold: "Case",
+      unitFactor: 12,
+      unitQty: 2,
     }),
     outbox.enqueue({
       productId: "product-1",
@@ -493,6 +496,12 @@ test("stock outbox assigns durable ordered sequences and syncs idempotent events
     sent.map(({ parameters }) => parameters.p_device_sequence),
     [5, 6],
   );
+  assert.equal(sent[0].name, "sync_stock_adjustment_units");
+  assert.equal(sent[0].parameters.p_quantity_delta_base, 24);
+  assert.equal(sent[0].parameters.p_unit_sold, "Case");
+  assert.equal(sent[0].parameters.p_unit_factor, 12);
+  assert.equal(sent[0].parameters.p_unit_qty, 2);
+  assert.equal(sent[1].name, "sync_stock_adjustment");
 
   const nextOutbox = new StockAdjustmentOutbox({
     store: offlineStore,

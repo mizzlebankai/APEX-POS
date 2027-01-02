@@ -2,6 +2,13 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { BootstrapIcon } from "../components/BootstrapIcon";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { Button, Chip, Drawer } from "../components/M3Primitives";
+import {
+  formatBaseStock,
+  parseMixedInventoryItem,
+  type MixedInventoryItem,
+} from "../lib/mixedUnits";
 
 const operationTabIcons = {
   suppliers: "customers",
@@ -19,13 +26,31 @@ type Supplier = {
   email: string | null;
 };
 
-type InventoryItem = {
-  product_id: string;
-  sku: string;
-  name: string;
-  unit_price: number | string;
-  quantity_on_hand: number | string;
-};
+type InventoryItem = MixedInventoryItem;
+
+function parseProductUnitSelection(value: string) {
+  const [productId, unitId] = value.split("|");
+  return { productId: productId ?? "", unitId: unitId ?? "" };
+}
+
+function parseTransferDiscrepancy(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.entries(value).flatMap(([productId, entry]) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const quantities = entry as Record<string, unknown>;
+    const dispatched = Number(quantities.dispatched);
+    const received = Number(quantities.received);
+    const difference = Number(quantities.difference);
+    if (
+      !Number.isSafeInteger(dispatched) ||
+      !Number.isSafeInteger(received) ||
+      !Number.isSafeInteger(difference)
+    ) {
+      return [];
+    }
+    return [{ productId, dispatched, received, difference }];
+  });
+}
 
 type LowStockItem = {
   product_id: string;
@@ -101,6 +126,7 @@ export function M4Operations({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [supplierDrawerOpen, setSupplierDrawerOpen] = useState(false);
   const canManage = ["owner", "admin", "manager", "stock_clerk", "accountant"].includes(role);
 
   useEffect(() => {
@@ -119,7 +145,6 @@ export function M4Operations({
         const [
           suppliersResult,
           inventoryResult,
-          lowStockResult,
           expensesResult,
           purchasesResult,
           transfersResult,
@@ -131,14 +156,9 @@ export function M4Operations({
             .eq("tenant_id", tenantId)
             .eq("is_active", true)
             .order("name"),
-          client.rpc("get_branch_inventory", {
+          client.rpc("get_branch_inventory_units", {
             p_tenant_id: tenantId,
             p_branch_id: branchId,
-          }),
-          client.rpc("get_low_stock", {
-            p_tenant_id: tenantId,
-            p_branch_id: branchId,
-            p_threshold: 5,
           }),
           client
             .from("expenses")
@@ -171,15 +191,30 @@ export function M4Operations({
         ]);
         if (suppliersResult.error) throw new Error(suppliersResult.error.message);
         if (inventoryResult.error) throw new Error(inventoryResult.error.message);
-        if (lowStockResult.error) throw new Error(lowStockResult.error.message);
         if (expensesResult.error) throw new Error(expensesResult.error.message);
         if (purchasesResult.error) throw new Error(purchasesResult.error.message);
         if (transfersResult.error) throw new Error(transfersResult.error.message);
         if (sessionsResult.error) throw new Error(sessionsResult.error.message);
         if (active) {
+          const inventoryItems = Array.isArray(inventoryResult.data)
+            ? inventoryResult.data.map(parseMixedInventoryItem)
+            : [];
           setSuppliers(Array.isArray(suppliersResult.data) ? suppliersResult.data : []);
-          setInventory(Array.isArray(inventoryResult.data) ? inventoryResult.data : []);
-          setLowStock(Array.isArray(lowStockResult.data) ? lowStockResult.data : []);
+          setInventory(inventoryItems);
+          setLowStock(
+            inventoryItems
+              .filter(
+                (item) =>
+                  Number(item.quantity_on_hand) <= item.reorder_level_base,
+              )
+              .map((item) => ({
+                product_id: item.product_id,
+                sku: item.sku,
+                name: item.name,
+                quantity_on_hand: item.quantity_on_hand,
+                average_cost: item.average_cost,
+              })),
+          );
           setExpenses(Array.isArray(expensesResult.data) ? expensesResult.data : []);
           setPurchases(Array.isArray(purchasesResult.data) ? purchasesResult.data : []);
           setTransfers(Array.isArray(transfersResult.data) ? transfersResult.data : []);
@@ -219,6 +254,7 @@ export function M4Operations({
       if (typeof supplierId !== "string") throw new Error("Supplier creation returned an invalid result.");
       form.reset();
       setMessage("Supplier created.");
+      setSupplierDrawerOpen(false);
       setReloadCount((count) => count + 1);
     } catch (operationError) {
       setError(operationError instanceof Error ? operationError.message : "Unable to create supplier.");
@@ -267,23 +303,30 @@ export function M4Operations({
     const form = event.currentTarget;
     const data = new FormData(form);
     const supplierId = String(data.get("purchase-supplier") ?? "");
-    const productId = String(data.get("purchase-product") ?? "");
+    const { productId, unitId } = parseProductUnitSelection(
+      String(data.get("purchase-product-unit") ?? ""),
+    );
     const quantity = Number(data.get("purchase-quantity"));
     const unitCost = Number(data.get("purchase-cost"));
-    if (!supplierId || !productId || !Number.isFinite(quantity) || quantity <= 0
+    if (!supplierId || !productId || !unitId || !Number.isSafeInteger(quantity) || quantity <= 0
         || !Number.isFinite(unitCost) || unitCost < 0) {
       setError("Choose a supplier and product, then enter valid quantity and cost.");
       return;
     }
     setWorking(true);
     try {
-      const { data: purchaseId, error: rpcError } = await client.rpc("create_purchase_order", {
+      const { data: purchaseId, error: rpcError } = await client.rpc("create_purchase_order_units", {
         p_tenant_id: tenantId,
         p_branch_id: branchId,
         p_supplier_id: supplierId,
         p_reference: String(data.get("purchase-reference") ?? "").trim(),
         p_notes: String(data.get("purchase-notes") ?? "").trim(),
-        p_lines: [{ product_id: productId, quantity, unit_cost: unitCost }],
+        p_lines: [{
+          product_id: productId,
+          selling_unit_id: unitId,
+          quantity: String(quantity),
+          unit_cost: String(unitCost),
+        }],
       });
       if (rpcError) throw new Error(rpcError.message);
       if (typeof purchaseId !== "string") throw new Error("Purchase order returned an invalid result.");
@@ -308,21 +351,27 @@ export function M4Operations({
     const form = event.currentTarget;
     const data = new FormData(form);
     const toBranchId = String(data.get("transfer-to") ?? "");
-    const productId = String(data.get("transfer-product") ?? "");
+    const { productId, unitId } = parseProductUnitSelection(
+      String(data.get("transfer-product-unit") ?? ""),
+    );
     const quantity = Number(data.get("transfer-quantity"));
-    if (!toBranchId || !productId || !Number.isFinite(quantity) || quantity <= 0) {
+    if (!toBranchId || !productId || !unitId || !Number.isSafeInteger(quantity) || quantity <= 0) {
       setError("Choose a destination branch and product, then enter a valid quantity.");
       return;
     }
     setWorking(true);
     try {
-      const { data: transferId, error: rpcError } = await client.rpc("create_branch_transfer", {
+      const { data: transferId, error: rpcError } = await client.rpc("create_branch_transfer_units", {
         p_tenant_id: tenantId,
         p_from_branch_id: branchId,
         p_to_branch_id: toBranchId,
         p_reference: String(data.get("transfer-reference") ?? "").trim(),
         p_notes: String(data.get("transfer-notes") ?? "").trim(),
-        p_lines: [{ product_id: productId, quantity }],
+        p_lines: [{
+          product_id: productId,
+          selling_unit_id: unitId,
+          quantity: String(quantity),
+        }],
       });
       if (rpcError) throw new Error(rpcError.message);
       if (typeof transferId !== "string") throw new Error("Transfer returned an invalid result.");
@@ -343,17 +392,26 @@ export function M4Operations({
     const form = event.currentTarget;
     const data = new FormData(form);
     const purchaseId = String(data.get("receipt-purchase") ?? "");
-    const productId = String(data.get("receipt-product") ?? "");
+    const { productId, unitId } = parseProductUnitSelection(
+      String(data.get("receipt-product-unit") ?? ""),
+    );
     const quantity = Number(data.get("receipt-quantity"));
-    if (!purchaseId || !productId || !Number.isFinite(quantity) || quantity <= 0) {
+    const unitCost = Number(data.get("receipt-cost"));
+    if (!purchaseId || !productId || !unitId || !Number.isSafeInteger(quantity) || quantity <= 0
+        || !Number.isFinite(unitCost) || unitCost < 0) {
       setError("Choose a purchase and product, then enter a received quantity.");
       return;
     }
     setWorking(true);
     try {
-      const { data: receiptId, error: rpcError } = await client.rpc("receive_purchase", {
+      const { data: receiptId, error: rpcError } = await client.rpc("receive_purchase_units", {
         p_purchase_id: purchaseId,
-        p_receipt_lines: [{ product_id: productId, quantity }],
+        p_receipt_lines: [{
+          product_id: productId,
+          selling_unit_id: unitId,
+          quantity: String(quantity),
+          unit_cost: String(unitCost),
+        }],
       });
       if (rpcError) throw new Error(rpcError.message);
       if (typeof receiptId !== "string") throw new Error("Purchase receipt returned an invalid result.");
@@ -374,17 +432,23 @@ export function M4Operations({
     const form = event.currentTarget;
     const data = new FormData(form);
     const transferId = String(data.get("receipt-transfer") ?? "");
-    const productId = String(data.get("receipt-transfer-product") ?? "");
+    const { productId, unitId } = parseProductUnitSelection(
+      String(data.get("receipt-transfer-product-unit") ?? ""),
+    );
     const quantity = Number(data.get("receipt-transfer-quantity"));
-    if (!transferId || !productId || !Number.isFinite(quantity) || quantity < 0) {
+    if (!transferId || !productId || !unitId || !Number.isSafeInteger(quantity) || quantity < 0) {
       setError("Choose a transfer and product, then enter the quantity received.");
       return;
     }
     setWorking(true);
     try {
-      const { data: resultId, error: rpcError } = await client.rpc("receive_branch_transfer", {
+      const { data: resultId, error: rpcError } = await client.rpc("receive_branch_transfer_units", {
         p_transfer_id: transferId,
-        p_receipt_lines: [{ product_id: productId, quantity }],
+        p_receipt_lines: [{
+          product_id: productId,
+          selling_unit_id: unitId,
+          quantity: String(quantity),
+        }],
       });
       if (rpcError) throw new Error(rpcError.message);
       if (typeof resultId !== "string") throw new Error("Transfer receipt returned an invalid result.");
@@ -494,11 +558,8 @@ export function M4Operations({
   return (
     <section className="m4-operations" aria-label="Purchasing and operations">
       <div className="m4-heading">
-        <div>
-          <div className="auth-kicker">BRANCH OPERATIONS</div>
-          <h2>Stock purchasing & operations</h2>
-        </div>
         <button
+          aria-label="Refresh purchasing and operations"
           className="catalog-refresh"
           disabled={!isOnline || loading || working}
           onClick={() => setReloadCount((count) => count + 1)}
@@ -537,22 +598,30 @@ export function M4Operations({
       </div>
 
       {loading ? (
-        <div className="auth-loading" role="status">Loading operations…</div>
+        <LoadingSkeleton label="Loading operations…" />
       ) : tab === "suppliers" ? (
-        <div className="m4-grid">
-          <form className="m4-panel m4-form-panel" onSubmit={createSupplier}>
-            <h3>New supplier</h3>
-            <label>Code<input name="supplier-code" required /></label>
-            <label>Name<input name="supplier-name" required /></label>
-            <label>Phone<input name="supplier-phone" /></label>
-            <label>Email<input name="supplier-email" type="email" /></label>
-            <label>Address<textarea name="supplier-address" /></label>
-            <button className="auth-button" disabled={!isOnline || !canManage || working} type="submit">
-              Create supplier
-            </button>
-          </form>
+        <div className="m4-supplier-view">
+          <div className="m4-supplier-toolbar">
+            <Chip icon="customers" tone="primary">
+              {suppliers.length.toLocaleString()} suppliers
+            </Chip>
+            {canManage && (
+              <Button
+                onClick={() => setSupplierDrawerOpen(true)}
+                type="button"
+                variant="filled"
+              >
+                <BootstrapIcon name="plus" /> New supplier
+              </Button>
+            )}
+          </div>
           <div className="m4-panel">
-            <h3>Suppliers</h3>
+            <div className="m4-panel-heading">
+              <div>
+                <h3>Suppliers</h3>
+                <p>Approved suppliers for purchasing and stock receipts.</p>
+              </div>
+            </div>
             {suppliers.length === 0 ? (
               <p className="branch-empty">No suppliers yet.</p>
             ) : (
@@ -564,6 +633,22 @@ export function M4Operations({
               ))
             )}
           </div>
+          <Drawer
+            onClose={() => setSupplierDrawerOpen(false)}
+            open={supplierDrawerOpen}
+            title="New supplier"
+          >
+            <form className="m4-panel m4-form-panel m4-supplier-form" onSubmit={createSupplier}>
+              <label>Code<input name="supplier-code" required /></label>
+              <label>Name<input name="supplier-name" required /></label>
+              <label>Phone<input name="supplier-phone" /></label>
+              <label>Email<input name="supplier-email" type="email" /></label>
+              <label>Address<textarea name="supplier-address" /></label>
+              <Button disabled={!isOnline || !canManage || working} type="submit">
+                {working ? "Creating supplier…" : "Create supplier"}
+              </Button>
+            </form>
+          </Drawer>
         </div>
       ) : tab === "purchasing" ? (
         <div className="m4-grid">
@@ -577,16 +662,18 @@ export function M4Operations({
                 ))}
               </select>
             </label>
-            <label>Product
-              <select name="purchase-product" required>
+            <label>Product and order unit
+              <select name="purchase-product-unit" required>
                 <option value="">Choose product</option>
-                {inventory.map((item) => (
-                  <option key={item.product_id} value={item.product_id}>{item.name} ({item.sku})</option>
-                ))}
+                {inventory.flatMap((item) => item.selling_units.map((unit) => (
+                  <option key={`${item.product_id}:${unit.id}`} value={`${item.product_id}|${unit.id}`}>
+                    {item.name} · {unit.unit_name}{unit.unit_role === "pack" ? ` ×${unit.conversion_factor}` : ""} ({item.sku})
+                  </option>
+                )))}
               </select>
             </label>
-            <label>Quantity<input min="0.001" name="purchase-quantity" step="0.001" type="number" required /></label>
-            <label>Unit cost ({currencyCode})<input min="0" name="purchase-cost" step="0.0001" type="number" required /></label>
+            <label>Unit quantity<input min="1" name="purchase-quantity" step="1" type="number" required /></label>
+            <label>Cost per chosen unit ({currencyCode})<input min="0" name="purchase-cost" step="0.0001" type="number" required /></label>
             <label>Reference<input name="purchase-reference" /></label>
             <label>Notes<textarea name="purchase-notes" /></label>
             <button className="auth-button" disabled={!isOnline || !canManage || working} type="submit">
@@ -596,12 +683,21 @@ export function M4Operations({
           <div className="m4-panel">
             <h3>Low stock</h3>
             {lowStock.length === 0 ? (
-              <p className="branch-empty">No low-stock products at the 5-unit threshold.</p>
+              <p className="branch-empty">No products are below their reorder levels.</p>
             ) : (
               lowStock.map((item) => (
                 <article className="m4-list-row" key={item.product_id}>
                   <div><strong>{item.name}</strong><small>{item.sku}</small></div>
-                  <strong>{Number(item.quantity_on_hand).toFixed(3)}</strong>
+                  <strong>
+                    {(() => {
+                      const product = inventory.find(
+                        (entry) => entry.product_id === item.product_id,
+                      );
+                      return product
+                        ? formatBaseStock(product, item.quantity_on_hand)
+                        : `${item.quantity_on_hand} base units`;
+                    })()}
+                  </strong>
                 </article>
               ))
             )}
@@ -618,15 +714,18 @@ export function M4Operations({
                 ))}
               </select>
             </label>
-            <label>Product
-              <select name="receipt-product" required>
+            <label>Product and receiving unit
+              <select name="receipt-product-unit" required>
                 <option value="">Choose product</option>
-                {inventory.map((item) => (
-                  <option key={item.product_id} value={item.product_id}>{item.name} ({item.sku})</option>
-                ))}
+                {inventory.flatMap((item) => item.selling_units.map((unit) => (
+                  <option key={`${item.product_id}:${unit.id}`} value={`${item.product_id}|${unit.id}`}>
+                    {item.name} · {unit.unit_name}{unit.unit_role === "pack" ? ` ×${unit.conversion_factor}` : ""}
+                  </option>
+                )))}
               </select>
             </label>
-            <label>Received quantity<input min="0.001" name="receipt-quantity" step="0.001" type="number" required /></label>
+            <label>Received unit quantity<input min="1" name="receipt-quantity" step="1" type="number" required /></label>
+            <label>Cost per received unit ({currencyCode})<input min="0" name="receipt-cost" step="0.0001" type="number" required /></label>
             <button className="auth-button" disabled={!isOnline || !canManage || working} type="submit">
               Apply receipt
             </button>
@@ -645,15 +744,17 @@ export function M4Operations({
                   ))}
                 </select>
               </label>
-              <label>Product
-                <select name="transfer-product" required>
+              <label>Product and dispatch unit
+                <select name="transfer-product-unit" required>
                   <option value="">Choose product</option>
-                  {inventory.map((item) => (
-                    <option key={item.product_id} value={item.product_id}>{item.name} ({item.quantity_on_hand} available)</option>
-                  ))}
+                  {inventory.flatMap((item) => item.selling_units.map((unit) => (
+                    <option key={`${item.product_id}:${unit.id}`} value={`${item.product_id}|${unit.id}`}>
+                      {item.name} · {unit.unit_name}{unit.unit_role === "pack" ? ` ×${unit.conversion_factor}` : ""} · {formatBaseStock(item)} available
+                    </option>
+                  )))}
                 </select>
               </label>
-              <label>Quantity<input min="0.001" name="transfer-quantity" step="0.001" type="number" required /></label>
+              <label>Dispatch unit quantity<input min="1" name="transfer-quantity" step="1" type="number" required /></label>
               <label>Reference<input name="transfer-reference" /></label>
               <label>Notes<textarea name="transfer-notes" /></label>
             </div>
@@ -671,15 +772,17 @@ export function M4Operations({
                 ))}
               </select>
             </label>
-            <label>Product
-              <select name="receipt-transfer-product" required>
+            <label>Product and receiving unit
+              <select name="receipt-transfer-product-unit" required>
                 <option value="">Choose product</option>
-                {inventory.map((item) => (
-                  <option key={item.product_id} value={item.product_id}>{item.name} ({item.sku})</option>
-                ))}
+                {inventory.flatMap((item) => item.selling_units.map((unit) => (
+                  <option key={`${item.product_id}:${unit.id}`} value={`${item.product_id}|${unit.id}`}>
+                    {item.name} · {unit.unit_name}{unit.unit_role === "pack" ? ` ×${unit.conversion_factor}` : ""}
+                  </option>
+                )))}
               </select>
             </label>
-            <label>Quantity received<input min="0" name="receipt-transfer-quantity" step="0.001" type="number" required /></label>
+            <label>Received unit quantity<input min="0" name="receipt-transfer-quantity" step="1" type="number" required /></label>
             <button className="auth-button" disabled={!isOnline || !canManage || working} type="submit">
               Receive transfer
             </button>
@@ -706,6 +809,42 @@ export function M4Operations({
               Resolve discrepancy
             </button>
           </form>
+          <div className="m4-panel">
+            <h3>Transfer discrepancies</h3>
+            {transfers.filter((transfer) => transfer.status === "discrepancy").length === 0 ? (
+              <p className="branch-empty">No transfer discrepancies to review.</p>
+            ) : (
+              transfers
+                .filter((transfer) => transfer.status === "discrepancy")
+                .map((transfer) => (
+                  <article className="m4-list-row" key={transfer.id}>
+                    <div>
+                      <strong>{transfer.reference || transfer.id.slice(0, 8)}</strong>
+                      {parseTransferDiscrepancy(transfer.discrepancy).map((row) => {
+                        const product = inventory.find(
+                          (item) => item.product_id === row.productId,
+                        );
+                        const formatQuantity = (quantity: number) =>
+                          product
+                            ? formatBaseStock(product, quantity)
+                            : `${quantity.toLocaleString()} base units`;
+                        const difference =
+                          row.difference === 0
+                            ? formatQuantity(0)
+                            : `${row.difference < 0 ? "−" : "+"}${formatQuantity(Math.abs(row.difference))}`;
+                        return (
+                          <small key={row.productId}>
+                            {product?.name ?? row.productId}: dispatched{" "}
+                            {formatQuantity(row.dispatched)}, received{" "}
+                            {formatQuantity(row.received)}, difference {difference}
+                          </small>
+                        );
+                      })}
+                    </div>
+                  </article>
+                ))
+            )}
+          </div>
         </div>
       ) : tab === "expenses" ? (
         <div className="m4-grid">

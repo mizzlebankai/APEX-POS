@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { BootstrapIcon } from "../components/BootstrapIcon";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { Chip, KpiCard } from "../components/M3Primitives";
 
 type ReportRow = Record<string, unknown>;
 type SalesTrendPoint = { date: string; count: number; total: number };
@@ -12,6 +14,19 @@ type StockActivityPoint = {
   movementCount: number;
 };
 type PaymentMix = { cash: number; mobileMoney: number; bankTransfer: number };
+type MixedUnitTotals = {
+  stockValue: number;
+  grossProfit: number | null;
+  baseUnitsSold: number;
+  lowStockCount: number;
+};
+type MixedTopProduct = {
+  sku: string;
+  name: string;
+  unitCounts: string;
+  baseUnitsSold: number;
+  revenue: number;
+};
 
 type DashboardMetrics = {
   currency_scope: string;
@@ -89,6 +104,9 @@ export function M5Reports({
     mobileMoney: 0,
     bankTransfer: 0,
   });
+  const [mixedUnitTotals, setMixedUnitTotals] =
+    useState<MixedUnitTotals | null>(null);
+  const [mixedTopProducts, setMixedTopProducts] = useState<MixedTopProduct[]>([]);
   const [report, setReport] = useState<{
     metric: string;
     definition: string;
@@ -184,7 +202,7 @@ export function M5Reports({
             setChartLoading(true);
           }
           try {
-            const [salesResult, stockResult, paymentResult] = await Promise.all([
+            const [salesResult, stockResult, paymentResult, mixedResult] = await Promise.all([
               client.rpc("get_sales_report", {
                 p_tenant_id: tenantId,
                 p_branch_id: branchId,
@@ -192,6 +210,12 @@ export function M5Reports({
                 p_end_date: endDate,
               }),
               client.rpc("get_stock_report", {
+                p_tenant_id: tenantId,
+                p_branch_id: branchId,
+                p_start_date: startDate,
+                p_end_date: endDate,
+              }),
+              client.rpc("get_mixed_unit_stock_report", {
                 p_tenant_id: tenantId,
                 p_branch_id: branchId,
                 p_start_date: startDate,
@@ -216,6 +240,7 @@ export function M5Reports({
             if (salesResult.error) throw new Error(salesResult.error.message);
             if (stockResult.error) throw new Error(stockResult.error.message);
             if (paymentResult.error) throw new Error(paymentResult.error.message);
+            if (mixedResult.error) throw new Error(mixedResult.error.message);
 
             const nextSalesTrend = reportRows(
               salesResult.data,
@@ -251,6 +276,64 @@ export function M5Reports({
               }
               return { sku, name, netQuantity, movementCount };
             });
+            const mixedRows = reportRows(
+              mixedResult.data,
+              "Mixed-unit inventory report",
+            );
+            const stockValue = mixedRows.reduce(
+              (sum, row) => sum + Number(row.stock_value),
+              0,
+            );
+            const baseUnitsSold = mixedRows.reduce(
+              (sum, row) => sum + Number(row.base_units_sold),
+              0,
+            );
+            const completeCosts = mixedRows.every(
+              (row) => row.cost_complete === true,
+            );
+            const lowStockCount = mixedRows.filter(
+              (row) => row.below_reorder === true,
+            ).length;
+            const grossProfit = completeCosts
+              ? mixedRows.reduce(
+                  (sum, row) => sum + Number(row.gross_profit),
+                  0,
+                )
+              : null;
+            const topProducts = mixedRows
+              .map((row) => {
+                if (
+                  typeof row.sku !== "string" ||
+                  typeof row.name !== "string" ||
+                  !Array.isArray(row.unit_sales)
+                ) {
+                  throw new Error("Mixed-unit report contains an invalid top product.");
+                }
+                const unitCounts = row.unit_sales.map((unit: unknown) => {
+                  if (
+                    !unit ||
+                    typeof unit !== "object" ||
+                    !("unit_name" in unit) ||
+                    !("unit_count" in unit) ||
+                    typeof unit.unit_name !== "string"
+                  ) {
+                    throw new Error("Mixed-unit report contains invalid unit counts.");
+                  }
+                  return `${unit.unit_count} ${unit.unit_name}`;
+                });
+                return {
+                  sku: row.sku,
+                  name: row.name,
+                  unitCounts: unitCounts.join(" · "),
+                  baseUnitsSold: Number(row.base_units_sold),
+                  revenue: Number(row.revenue),
+                };
+              })
+              .filter((item) => item.baseUnitsSold > 0)
+              .slice(0, 5);
+            if (!Number.isFinite(stockValue) || !Number.isFinite(baseUnitsSold)) {
+              throw new Error("Mixed-unit report contains an invalid total.");
+            }
             if (!Array.isArray(paymentResult.data)) {
               throw new Error("Payment mix returned an invalid response.");
             }
@@ -277,6 +360,16 @@ export function M5Reports({
               setSalesTrend(nextSalesTrend);
               setStockActivity(nextStockActivity);
               setPaymentMix(nextPaymentMix);
+              setMixedUnitTotals({
+                stockValue,
+                grossProfit:
+                  grossProfit !== null && Number.isFinite(grossProfit)
+                    ? grossProfit
+                    : null,
+                baseUnitsSold,
+                lowStockCount,
+              });
+              setMixedTopProducts(topProducts);
               setChartError("");
             }
           } catch (chartLoadError) {
@@ -284,6 +377,8 @@ export function M5Reports({
               setSalesTrend([]);
               setStockActivity([]);
               setPaymentMix({ cash: 0, mobileMoney: 0, bankTransfer: 0 });
+              setMixedUnitTotals(null);
+              setMixedTopProducts([]);
               setChartError(
                 chartLoadError instanceof Error
                   ? chartLoadError.message
@@ -298,7 +393,7 @@ export function M5Reports({
             tab === "sales"
               ? "get_sales_report"
               : tab === "stock"
-                ? "get_stock_report"
+                ? "get_mixed_unit_stock_report"
                 : "get_expense_report";
           const { data, error: rpcError } = await client.rpc(functionName, {
             p_tenant_id: tenantId,
@@ -468,12 +563,8 @@ export function M5Reports({
 
   return (
     <section className="m5-reports" aria-label="Reports and dashboard">
-      <div className="m5-heading">
-        <div>
-          <div className="auth-kicker">BRANCH PERFORMANCE</div>
-          <h2>Dashboard & reports</h2>
-        </div>
-        {tab !== "dashboard" && (
+      {tab !== "dashboard" && (
+        <div className="m5-heading">
           <button
             className="outline-button"
             disabled={!report || report.rows.length === 0}
@@ -482,8 +573,8 @@ export function M5Reports({
           >
             Export CSV
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="m5-filter-row">
         <label>
@@ -522,34 +613,72 @@ export function M5Reports({
       </div>
 
       {loading ? (
-        <div className="auth-loading" role="status">Loading reports…</div>
+        <LoadingSkeleton label="Loading reports…" />
       ) : tab === "dashboard" && dashboard ? (
         <>
           <div className="m5-metrics">
-            <article>
-              <span>Sales</span>
-              <strong>{currencyCode} {Number(dashboard.sales_total).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</strong>
-              <small>{Number(dashboard.sale_count).toLocaleString()} completed sales</small>
-            </article>
-            <article>
-              <span>Expenses</span>
-              <strong>{currencyCode} {Number(dashboard.expense_total).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</strong>
-              <small>Recorded in range</small>
-            </article>
-            <article>
-              <span>Stock movements</span>
-              <strong>{Number(dashboard.stock_movement_count).toLocaleString()}</strong>
-              <small>Selected branch</small>
-            </article>
-            <article>
-              <span>Low stock</span>
-              <strong>{Number(dashboard.low_stock_count).toLocaleString()}</strong>
-              <small>At or below 5 units</small>
-            </article>
+            <KpiCard
+              helper={`${Number(dashboard.sale_count).toLocaleString()} completed sales`}
+              icon="sales"
+              label="Sales"
+              value={`${currencyCode} ${Number(dashboard.sales_total).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`}
+            />
+            <KpiCard
+              helper="Recorded in range"
+              icon="finance"
+              label="Expenses"
+              tone="tertiary"
+              value={`${currencyCode} ${Number(dashboard.expense_total).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`}
+            />
+            <KpiCard
+              helper="Selected branch"
+              icon="stock"
+              label="Stock movements"
+              tone="secondary"
+              value={Number(dashboard.stock_movement_count).toLocaleString()}
+            />
+            <KpiCard
+              helper="At or below configured reorder level"
+              icon="warning"
+              label="Low stock"
+              tone="error"
+              value={(mixedUnitTotals?.lowStockCount ?? Number(dashboard.low_stock_count)).toLocaleString()}
+            />
+            {mixedUnitTotals && (
+              <>
+                <KpiCard
+                  helper="Current stock × average base-unit cost"
+                  icon="stock"
+                  label="Stock valuation"
+                  tone="secondary"
+                  value={`${currencyCode} ${mixedUnitTotals.stockValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`}
+                />
+                <KpiCard
+                  helper="Sales less base-unit COGS"
+                  icon="finance"
+                  label="Gross profit"
+                  tone="tertiary"
+                  value={
+                    mixedUnitTotals.grossProfit === null
+                      ? "Incomplete cost history"
+                      : `${currencyCode} ${mixedUnitTotals.grossProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+                  }
+                />
+                <KpiCard
+                  helper="All selected unit quantities converted to base"
+                  icon="products"
+                  label="Base units sold"
+                  value={mixedUnitTotals.baseUnitsSold.toLocaleString()}
+                />
+              </>
+            )}
           </div>
           <p className="m5-data-note">
             Live branch metrics · {dashboard.start_date} to {dashboard.end_date} ·
-            Net before other income: {currencyCode} {Number(dashboard.net_before_other_income).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+            {" "}
+            <Chip icon="finance" tone="secondary">
+              Net before other income: {currencyCode} {Number(dashboard.net_before_other_income).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+            </Chip>
           </p>
           {chartError && (
             <p className="auth-error" role="alert">
@@ -557,7 +686,7 @@ export function M5Reports({
             </p>
           )}
           {chartLoading ? (
-            <div className="auth-loading" role="status">Loading visual reports…</div>
+            <LoadingSkeleton label="Loading visual reports…" />
           ) : (
           <div className="m5-chart-grid">
             <article className="m5-chart-card">
@@ -585,6 +714,34 @@ export function M5Reports({
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </article>
+            <article className="m5-chart-card">
+              <div className="m5-chart-heading">
+                <div><h3>Top products</h3><p>Sales count and total base units</p></div>
+              </div>
+              {mixedTopProducts.length === 0 ? (
+                <p className="branch-empty">No unit sales in this date range.</p>
+              ) : (
+                <div className="m5-stock-bars" role="list" aria-label="Top products by base units sold">
+                  {mixedTopProducts.map((product) => (
+                    <div className="m5-stock-row" key={product.sku} role="listitem">
+                      <div>
+                        <strong>{product.name}</strong>
+                        <span>
+                          {product.sku} · {product.unitCounts || "0 units"} ·{" "}
+                          {product.baseUnitsSold.toLocaleString()} base units
+                        </span>
+                      </div>
+                      <small>
+                        {currencyCode} {product.revenue.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 4,
+                        })}
+                      </small>
+                    </div>
+                  ))}
                 </div>
               )}
             </article>

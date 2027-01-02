@@ -9,6 +9,9 @@ export interface StockAdjustmentOutboxEntry {
   branchId: string;
   productId: string;
   quantityDelta: number;
+  unitSold?: string;
+  unitFactor?: number;
+  unitQty?: number;
   reason: string;
   createdAt: string;
   status: "pending" | "conflict";
@@ -54,6 +57,9 @@ export class StockAdjustmentOutbox {
     productId: string;
     quantityDelta: number;
     reason: string;
+    unitSold?: string;
+    unitFactor?: number;
+    unitQty?: number;
   }): Promise<StockAdjustmentOutboxEntry>;
   list(): Promise<StockAdjustmentOutboxEntry[]>;
   listHistory(): Promise<StockAdjustmentSyncHistoryEntry[]>;

@@ -10,6 +10,17 @@ const REASONS = new Set([
   "return",
 ]);
 
+/**
+ * @typedef {{
+ *   productId: string,
+ *   quantityDelta: number,
+ *   reason: string,
+ *   unitSold?: string,
+ *   unitFactor?: number,
+ *   unitQty?: number
+ * }} StockAdjustmentInput
+ */
+
 function outboxLockName(scope, deviceId) {
   return `apex-pos:stock-outbox:${JSON.stringify([
     scope.tenantId,
@@ -58,6 +69,22 @@ function parseOutboxEvent(value) {
           value.resolutionIntent.replacementEventId !== null)))
   ) {
     throw new TypeError("Encrypted stock outbox attempt state is malformed.");
+  }
+  const hasUnitMetadata =
+    value.unitSold !== undefined ||
+    value.unitFactor !== undefined ||
+    value.unitQty !== undefined;
+  if (
+    hasUnitMetadata &&
+    (typeof value.unitSold !== "string" ||
+      value.unitSold.trim().length === 0 ||
+      !Number.isSafeInteger(value.unitFactor) ||
+      value.unitFactor < 1 ||
+      !Number.isSafeInteger(value.unitQty) ||
+      value.unitQty < 1 ||
+      Math.abs(value.quantityDelta) !== value.unitFactor * value.unitQty)
+  ) {
+    throw new TypeError("Encrypted stock outbox unit metadata is malformed.");
   }
   return {
     ...value,
@@ -152,7 +179,16 @@ export class StockAdjustmentOutbox {
     return state;
   }
 
-  async enqueue({ productId, quantityDelta, reason }) {
+  /** @param {StockAdjustmentInput} event */
+  async enqueue(event) {
+    const {
+      productId,
+      quantityDelta,
+      reason,
+      unitSold,
+      unitFactor,
+      unitQty,
+    } = event;
     if (
       typeof productId !== "string" ||
       productId.length === 0 ||
@@ -163,6 +199,18 @@ export class StockAdjustmentOutbox {
       !REASONS.has(reason)
     ) {
       throw new TypeError("Stock adjustment is invalid for offline queueing.");
+    }
+    if (
+      unitSold !== undefined &&
+      (typeof unitSold !== "string" ||
+        unitSold.trim().length === 0 ||
+        !Number.isSafeInteger(unitFactor) ||
+        unitFactor < 1 ||
+        !Number.isSafeInteger(unitQty) ||
+        unitQty < 1 ||
+        Math.abs(quantityDelta) !== unitFactor * unitQty)
+    ) {
+      throw new TypeError("Stock adjustment unit metadata is invalid.");
     }
 
     return this.withLock(async () => {
@@ -194,6 +242,9 @@ export class StockAdjustmentOutbox {
         productId,
         quantityDelta,
         reason,
+        ...(unitSold === undefined
+          ? {}
+          : { unitSold: unitSold.trim(), unitFactor, unitQty }),
         createdAt: new Date().toISOString(),
         status: "pending",
         attemptCount: 0,
@@ -483,16 +534,30 @@ export class StockAdjustmentOutbox {
         );
 
         try {
-          const { data, error } = await client.rpc("sync_stock_adjustment", {
-            p_event_id: event.eventId,
-            p_tenant_id: event.tenantId,
-            p_branch_id: event.branchId,
-            p_product_id: event.productId,
-            p_quantity_delta: event.quantityDelta,
-            p_reason: event.reason,
-            p_device_id: event.deviceId,
-            p_device_sequence: event.deviceSequence,
-          });
+          const { data, error } = event.unitSold
+            ? await client.rpc("sync_stock_adjustment_units", {
+                p_event_id: event.eventId,
+                p_tenant_id: event.tenantId,
+                p_branch_id: event.branchId,
+                p_product_id: event.productId,
+                p_quantity_delta_base: event.quantityDelta,
+                p_reason: event.reason,
+                p_device_id: event.deviceId,
+                p_device_sequence: event.deviceSequence,
+                p_unit_sold: event.unitSold,
+                p_unit_factor: event.unitFactor,
+                p_unit_qty: event.unitQty,
+              })
+            : await client.rpc("sync_stock_adjustment", {
+                p_event_id: event.eventId,
+                p_tenant_id: event.tenantId,
+                p_branch_id: event.branchId,
+                p_product_id: event.productId,
+                p_quantity_delta: event.quantityDelta,
+                p_reason: event.reason,
+                p_device_id: event.deviceId,
+                p_device_sequence: event.deviceSequence,
+              });
           if (error) throw new Error(error.message);
           if (data?.status === "conflict") {
             const conflicted = {

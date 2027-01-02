@@ -11,6 +11,8 @@ import { M6Launch } from "./M6Launch";
 import { SalesHistory } from "./SalesHistory";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { BootstrapIcon } from "../components/BootstrapIcon";
+import { PageHeader } from "../components/PageHeader";
+import { Button, Chip } from "../components/M3Primitives";
 
 export type WorkspaceBranch = {
   id: string;
@@ -50,6 +52,47 @@ const dashboardSections: DashboardSection[] = [
   "Launch readiness",
   "Offline & sync",
 ];
+
+function sectionDescription(section: DashboardSection, isOnline: boolean) {
+  switch (section) {
+    case "Overview":
+      return isOnline
+        ? "Business data, scoped to your selected branch."
+        : "Offline view of data already loaded in this tab.";
+    case "Catalog & inventory":
+      return isOnline
+        ? "Manage products, prices, and branch stock."
+        : "Encrypted branch snapshot; eligible stock changes queue for sync.";
+    case "Point of sale":
+      return isOnline
+        ? "Complete branch-scoped cash and verified MTN Ghana MoMo sales."
+        : "Cash checkout requires a live stock check in this first slice.";
+    case "Sales history":
+      return isOnline
+        ? "Review completed sales, close-of-day totals, and payment allocations."
+        : "Sales history requires a live connection.";
+    case "Purchasing & operations":
+      return isOnline
+        ? "Manage suppliers, purchasing, transfers, expenses, and low stock."
+        : "Purchasing and operations require a live connection.";
+    case "Reports & analytics":
+      return isOnline
+        ? "Review live KPIs, reports, exports, and launch profiles."
+        : "Reports require a live connection.";
+    case "Launch readiness":
+      return isOnline
+        ? "Record hardening checks, hardware compatibility, and pilot sign-off."
+        : "Launch readiness requires a live connection.";
+    case "Offline & sync":
+      return isOnline
+        ? "Review queued stock adjustments, retries, and conflicts."
+        : "Review encrypted local stock work; sync actions resume when online.";
+    default: {
+      const unreachable: never = section;
+      return unreachable;
+    }
+  }
+}
 
 export function WorkspaceDashboard({
   client,
@@ -434,25 +477,18 @@ export function WorkspaceDashboard({
               <span>Search workspace</span>
               <kbd>{searchShortcut}</kbd>
             </button>
-            <div
-              aria-label={`${tenant.name} · ${branch.name} · ${isOnline ? "online" : "offline"}`}
+            <Chip
+              aria-label={`Connection status: ${isOnline ? "online" : "offline"}`}
               className="workspace-context-pill"
+              icon={isOnline ? "wifi" : "wifi-off"}
               role="status"
               aria-live="polite"
+              tone={isOnline ? "secondary" : "tertiary"}
             >
-              <BootstrapIcon name="stock" className="workspace-context-icon" />
-              <span
-                className="workspace-context-name"
-                title={`${tenant.name} · ${branch.name}`}
-              >
-                {tenant.name} · {branch.name}
-              </span>
-              <span className={`status-dot ${isOnline ? "" : "status-dot-offline"}`} />
-              <span>{isOnline ? "Online" : "Offline"}</span>
-            </div>
+              {isOnline ? "Online" : "Offline"}
+            </Chip>
             {canManageBranches && (
-              <button
-                className="outline-button"
+              <Button
                 disabled={!isOnline}
                 onClick={() => {
                   setBranchFormOpen((open) => !open);
@@ -460,9 +496,10 @@ export function WorkspaceDashboard({
                   setBranchMessage("");
                 }}
                 type="button"
+                variant="outlined"
               >
                 {branchFormOpen ? "Close branch form" : "Add branch"}
-              </button>
+              </Button>
             )}
           </div>
         </header>
@@ -569,81 +606,47 @@ export function WorkspaceDashboard({
         )}
 
         <div className="page-content workspace-content">
-          <section className="welcome-row">
-            <div>
-              <h1>{section}</h1>
-              <p className="welcome-subtitle">
-                {section === "Overview"
-                  ? isOnline
-                    ? "Business data, scoped to your selected branch."
-                    : "Offline view of data already loaded in this tab."
-                  : section === "Catalog & inventory"
-                    ? isOnline
-                      ? "Manage products, prices, and branch stock."
-                      : "Encrypted branch snapshot; eligible stock changes queue for sync."
-                    : section === "Point of sale"
-                      ? isOnline
-                        ? "Complete branch-scoped cash and verified MTN Ghana MoMo sales."
-                        : "Cash checkout requires a live stock check in this first slice."
-                    : section === "Sales history"
-                      ? isOnline
-                        ? "Review completed sales, close-of-day totals, and payment allocations."
-                        : "Sales history requires a live connection."
-                    : section === "Purchasing & operations"
-                      ? isOnline
-                        ? "Manage suppliers, purchasing, transfers, expenses, and low stock."
-                        : "Purchasing and operations require a live connection."
-                    : section === "Reports & analytics"
-                      ? isOnline
-                        ? "Review live KPIs, reports, exports, and launch profiles."
-                        : "Reports require a live connection."
-                    : section === "Launch readiness"
-                      ? isOnline
-                        ? "Record hardening checks, hardware compatibility, and pilot sign-off."
-                        : "Launch readiness requires a live connection."
-                      : isOnline
-                        ? "Review queued stock adjustments, retries, and conflicts."
-                        : "Review encrypted local stock work; sync actions resume when online."}
-              </p>
-            </div>
-            {section === "Overview" && (
+          <PageHeader
+            title={section}
+            description={sectionDescription(section, isOnline)}
+            actions={section === "Overview" && (
               <div className="workspace-header-actions">
                 {canManageProducts && (
-                  <button
-                    className="outline-button"
+                  <Button
                     onClick={() =>
                       navigate("Catalog & inventory", { createProduct: true })
                     }
                     type="button"
+                    variant="outlined"
                   >
                     <BootstrapIcon name="plus" /> Add product
-                  </button>
+                  </Button>
                 )}
                 {canManageOperations && (
-                  <button
-                    className="outline-button"
+                  <Button
                     onClick={() =>
                       navigate("Purchasing & operations", {
                         operationsTab: "expenses",
                       })
                     }
                     type="button"
+                    variant="outlined"
                   >
                     <BootstrapIcon name="finance" /> Record expense
-                  </button>
+                  </Button>
                 )}
                 {canCheckout && (
-                  <button
-                    className="auth-button"
+                  <Button
                     onClick={() => navigate("Point of sale")}
                     type="button"
+                    variant="filled"
                   >
                     <BootstrapIcon name="checkout" /> New sale
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
-          </section>
+          />
 
           {(signOutError || branchError || branchMessage) && (
             <div
@@ -705,6 +708,10 @@ export function WorkspaceDashboard({
 
           {section === "Overview" ? (
             <>
+              <div className="workspace-overview-context" aria-label="Current workspace context">
+                <Chip icon="stock" tone="primary">{branch.name}</Chip>
+                <Chip icon="finance" tone="neutral">{tenant.currency_code}</Chip>
+              </div>
               <LiveBranchOverview
                 accessibleBranchCount={activeBranches.length}
                 branchId={branch.id}
@@ -723,13 +730,13 @@ export function WorkspaceDashboard({
                     review.
                   </p>
                 </div>
-                <button
-                  className="outline-button"
+                <Button
                   onClick={() => navigate("Offline & sync")}
                   type="button"
+                  variant="outlined"
                 >
                   Open Sync Centre
-                </button>
+                </Button>
               </section>
             </>
           ) : section === "Catalog & inventory" ? (
@@ -788,7 +795,6 @@ export function WorkspaceDashboard({
           ) : (
             <SyncCenter
               branchId={branch.id}
-              branchName={branch.name}
               client={client}
               localVault={localVault}
               role={tenant.role}

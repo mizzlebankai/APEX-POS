@@ -2,6 +2,34 @@ const OUTBOX_RECORD_TYPE = "sale-outbox";
 const HISTORY_RECORD_TYPE = "sale-sync-history";
 const MAX_HISTORY_RECORDS = 50;
 
+/**
+ * @typedef {{ product_id: string, quantity: string, selling_unit_id?: string }} SaleLine
+ */
+
+/**
+ * @typedef {{
+ *   saleId: string,
+ *   tenantId: string,
+ *   branchId: string,
+ *   currencyCode: string,
+ *   lines: SaleLine[],
+ *   payments: { method: "cash", amount: string }[],
+ *   createdAt: string,
+ *   attemptCount?: number,
+ *   lastError?: string | null
+ * }} SaleOutboxEntry
+ */
+
+/**
+ * @typedef {Omit<SaleOutboxEntry, "createdAt" | "attemptCount" | "lastError"> & {
+ *   createdAt?: string
+ * }} SaleOutboxInput
+ */
+
+/**
+ * @param {any} value
+ * @returns {SaleOutboxEntry}
+ */
 function parseSale(value) {
   if (
     !value ||
@@ -23,7 +51,11 @@ function parseSale(value) {
       (line) =>
         !line ||
         typeof line.product_id !== "string" ||
-        typeof line.quantity !== "string",
+        typeof line.quantity !== "string" ||
+        (line.selling_unit_id !== undefined &&
+          (typeof line.selling_unit_id !== "string" ||
+            line.selling_unit_id.length === 0 ||
+            !/^[1-9][0-9]*$/.test(line.quantity))),
     ) ||
     value.payments.length < 1 ||
     value.payments.length > 10 ||
@@ -77,6 +109,7 @@ export class SaleOutbox {
     return this.lockManager.request(this.lockName, callback);
   }
 
+  /** @returns {Promise<SaleOutboxEntry[]>} */
   async load() {
     const records = await this.store.list(this.scope, OUTBOX_RECORD_TYPE);
     return records
@@ -84,6 +117,7 @@ export class SaleOutbox {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  /** @param {SaleOutboxInput} sale */
   async enqueue(sale) {
     const entry = parseSale({
       ...sale,

@@ -15,6 +15,8 @@ import {
   saveCachedDeviceRegistration,
 } from "../lib/registeredDevice";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { KpiCard } from "../components/M3Primitives";
 
 type DeviceRegistration = {
   deviceId: string;
@@ -80,7 +82,6 @@ export function SyncCenter({
   userId,
   tenantId,
   branchId,
-  branchName,
   role,
 }: {
   client: SupabaseClient;
@@ -88,7 +89,6 @@ export function SyncCenter({
   userId: string;
   tenantId: string;
   branchId: string;
-  branchName: string;
   role: string;
 }) {
   const [registration, setRegistration] =
@@ -458,11 +458,6 @@ export function SyncCenter({
   return (
     <section className="sync-center" aria-label="Offline synchronization center">
       <header className="sync-center-heading">
-        <div>
-          <div className="auth-kicker">SECURE SYNC CENTRE</div>
-          <h2>Offline & sync</h2>
-          <p>Review encrypted stock work for {branchName}.</p>
-        </div>
         <button
           className="auth-button sync-now-button"
           disabled={!canSync || syncing}
@@ -474,18 +469,27 @@ export function SyncCenter({
       </header>
 
       <div className="sync-center-summary" aria-label="Queue summary">
-        <article>
-          <span>Pending</span>
-          <strong>{pendingCount}</strong>
-        </article>
-        <article>
-          <span>Failed · retryable</span>
-          <strong>{failedCount}</strong>
-        </article>
-        <article>
-          <span>Conflicts</span>
-          <strong>{conflictCount}</strong>
-        </article>
+        <KpiCard
+          helper="Encrypted on this device"
+          icon="sync"
+          label="Pending"
+          tone={pendingCount > 0 ? "tertiary" : "secondary"}
+          value={pendingCount.toLocaleString()}
+        />
+        <KpiCard
+          helper="Safe to retry"
+          icon="warning"
+          label="Failed · retryable"
+          tone={failedCount > 0 ? "error" : "neutral"}
+          value={failedCount.toLocaleString()}
+        />
+        <KpiCard
+          helper="Requires review"
+          icon="reports"
+          label="Conflicts"
+          tone={conflictCount > 0 ? "error" : "secondary"}
+          value={conflictCount.toLocaleString()}
+        />
       </div>
 
       <div className="sync-center-device">
@@ -557,9 +561,10 @@ export function SyncCenter({
             <h3 id="sync-queue-title">Stock adjustment queue</h3>
             <p>Events sync in device-sequence order.</p>
           </div>
-          {loading && <span role="status">Loading…</span>}
         </div>
-        {!loading && events.length === 0 ? (
+        {loading ? (
+          <LoadingSkeleton label="Loading queued stock adjustments…" />
+        ) : events.length === 0 ? (
           <p className="sync-center-empty">No queued stock adjustments.</p>
         ) : (
           <div className="sync-event-list">
@@ -703,7 +708,9 @@ export function SyncCenter({
             <p>Encrypted local history for this branch and device.</p>
           </div>
         </div>
-        {history.length === 0 ? (
+        {loading ? (
+          <LoadingSkeleton label="Loading recent sync activity…" />
+        ) : history.length === 0 ? (
           <p className="sync-center-empty">No completed sync activity yet.</p>
         ) : (
           <div className="sync-history-list">

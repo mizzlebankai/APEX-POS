@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { Badge, Chip, KpiCard } from "../components/M3Primitives";
 
 type StockMovement = {
   event_id: string;
@@ -240,11 +242,6 @@ export function LiveBranchOverview({
 
   return (
     <section className="live-overview" aria-label="Live branch overview">
-      <div className="live-overview-heading">
-        <div className="auth-kicker">LIVE BRANCH OVERVIEW</div>
-        <h2>Authorized workspace data</h2>
-      </div>
-
       {!isOnline && (
         <p className="offline-data-note" role="status">
           {data
@@ -257,7 +254,7 @@ export function LiveBranchOverview({
       )}
 
       {status === "loading" ? (
-        <div className="auth-loading" role="status">Loading live metrics…</div>
+        <LoadingSkeleton label="Loading live metrics…" />
       ) : status === "error" ? (
         <>
           <p className="auth-error" role="alert">{errorMessage}</p>
@@ -273,21 +270,26 @@ export function LiveBranchOverview({
       ) : data ? (
         <>
           <div className="live-metrics">
-            <article className="live-metric">
-              <span>Active products</span>
-              <strong>{data.activeProductCount.toLocaleString()}</strong>
-              <small>Across this business</small>
-            </article>
-            <article className="live-metric">
-              <span>Stock movements</span>
-              <strong>{data.movementCount.toLocaleString()}</strong>
-              <small>At this branch</small>
-            </article>
-            <article className="live-metric">
-              <span>Accessible branches</span>
-              <strong>{accessibleBranchCount.toLocaleString()}</strong>
-              <small>Available to you</small>
-            </article>
+            <KpiCard
+              helper="Across this business"
+              icon="products"
+              label="Active products"
+              value={data.activeProductCount.toLocaleString()}
+            />
+            <KpiCard
+              helper="At this branch"
+              icon="stock"
+              label="Stock movements"
+              tone="secondary"
+              value={data.movementCount.toLocaleString()}
+            />
+            <KpiCard
+              helper="Available to you"
+              icon="overview"
+              label="Accessible branches"
+              tone="tertiary"
+              value={accessibleBranchCount.toLocaleString()}
+            />
           </div>
 
           <div className="live-activity-heading">
@@ -314,17 +316,25 @@ export function LiveBranchOverview({
 
                 return (
                   <li className="live-activity-item" key={movement.event_id}>
-                    <span
-                      className={`movement-quantity ${quantity >= 0 ? "movement-positive" : "movement-negative"}`}
+                    <Badge
+                      className="movement-quantity"
+                      icon={quantity >= 0 ? "plus" : "minus"}
+                      tone={quantity >= 0 ? "secondary" : "error"}
                     >
                       {quantityLabel}
-                    </span>
+                    </Badge>
                     <span className="live-activity-copy">
                       <strong>
                         {data.productNames.get(movement.product_id) ??
                           "Product record"}
                       </strong>
-                      <small>{movement.reason}</small>
+                      <Chip
+                        className="movement-reason"
+                        icon="stock"
+                        tone="neutral"
+                      >
+                        {movement.reason.replaceAll("_", " ")}
+                      </Chip>
                     </span>
                     <time dateTime={movement.occurred_at}>{timeLabel}</time>
                   </li>

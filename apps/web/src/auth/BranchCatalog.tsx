@@ -3,19 +3,21 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
 import { StockAdjustmentOutbox } from "../../../../packages/sync/src/stockAdjustmentOutbox.mjs";
+import { BootstrapIcon } from "../components/BootstrapIcon";
 import {
   ensureRegisteredDevice,
   getCachedDeviceRegistration,
 } from "../lib/registeredDevice";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { Button, Chip, Drawer } from "../components/M3Primitives";
+import {
+  formatBaseStock,
+  parseMixedInventoryItem,
+  type MixedInventoryItem,
+} from "../lib/mixedUnits";
 
-type InventoryItem = {
-  product_id: string;
-  sku: string;
-  name: string;
-  unit_price: number | string;
-  quantity_on_hand: number | string;
-};
+type InventoryItem = MixedInventoryItem;
 
 type BrowserDeviceRegistration = {
   userId: string;
@@ -38,40 +40,12 @@ function formatAmount(value: number | string, currencyCode: string) {
   return `${currencyCode} ${formatted}`;
 }
 
-function formatQuantity(value: number | string) {
-  const quantity = Number(value);
-  return Number.isFinite(quantity)
-    ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(
-        quantity,
-      )
-    : String(value);
-}
-
 function parseInventorySnapshot(value: unknown): InventoryItem[] {
   if (!Array.isArray(value)) {
     throw new Error("The encrypted inventory snapshot has an invalid shape.");
   }
 
-  return value.map((item) => {
-    if (
-      !item ||
-      typeof item !== "object" ||
-      typeof item.product_id !== "string" ||
-      typeof item.sku !== "string" ||
-      typeof item.name !== "string" ||
-      !["number", "string"].includes(typeof item.unit_price) ||
-      !["number", "string"].includes(typeof item.quantity_on_hand)
-    ) {
-      throw new Error("The encrypted inventory snapshot contains an invalid item.");
-    }
-    return {
-      product_id: item.product_id,
-      sku: item.sku,
-      name: item.name,
-      unit_price: item.unit_price,
-      quantity_on_hand: item.quantity_on_hand,
-    };
-  });
+  return value.map(parseMixedInventoryItem);
 }
 
 export function BranchCatalog({
@@ -100,6 +74,8 @@ export function BranchCatalog({
   const [loadError, setLoadError] = useState("");
   const [cacheWarning, setCacheWarning] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
+  const [createDrawerOpen, setCreateDrawerOpen] = useState(startCreate);
+  const [unitsProductId, setUnitsProductId] = useState<string | null>(null);
   const [creatingProduct, setCreatingProduct] = useState(false);
   const [productError, setProductError] = useState("");
   const [productMessage, setProductMessage] = useState("");
@@ -113,9 +89,19 @@ export function BranchCatalog({
     useState<BrowserDeviceRegistration | null>(null);
   const handledConflictIds = useRef(new Set<string>());
   const [priceProduct, setPriceProduct] = useState<string | null>(null);
+  const [stocktakeProduct, setStocktakeProduct] = useState<string | null>(null);
+  const [stocktakeError, setStocktakeError] = useState("");
+  const [stocktakeMessage, setStocktakeMessage] = useState("");
+  const [stocktakeCounts, setStocktakeCounts] = useState<
+    Record<string, { unitId: string; packs: string; singles: string }>
+  >({});
   const [priceError, setPriceError] = useState("");
   const [priceMessage, setPriceMessage] = useState("");
   const isOnline = useNetworkStatus();
+  useEffect(() => {
+    if (startCreate) setCreateDrawerOpen(true);
+  }, [startCreate]);
+
   const offlineStore = useMemo(
     () => new EncryptedOfflineStore({ vault: localVault }),
     [localVault],
@@ -290,7 +276,7 @@ export function BranchCatalog({
       }
 
       try {
-        const { data, error } = await client.rpc("get_branch_inventory", {
+        const { data, error } = await client.rpc("get_branch_inventory_units", {
           p_tenant_id: tenantId,
           p_branch_id: branchId,
         });
@@ -405,25 +391,87 @@ export function BranchCatalog({
     const name = String(formData.get("name") ?? "").trim();
     const priceValue = String(formData.get("unit-price") ?? "0").trim();
     const unitPrice = Number(priceValue);
+    const baseUnitName = String(formData.get("base-unit-name") ?? "").trim();
+    const baseUnitShort = String(formData.get("base-unit-short") ?? "").trim();
+    const reorderLevel = Number(formData.get("reorder-level"));
+    const hasPack = formData.get("has-pack") === "on";
+    const hasSingle = formData.get("has-single") === "on";
+    const defaultUnit = String(formData.get("default-unit") ?? "single");
+    const packName = String(formData.get("pack-name") ?? "").trim();
+    const packFactor = Number(formData.get("pack-factor"));
+    const packPrice = Number(formData.get("pack-price"));
 
-    if (!sku || !name || !Number.isFinite(unitPrice) || unitPrice < 0) {
-      setProductError("Enter a SKU, product name, and valid non-negative price.");
+    if (
+      !sku ||
+      !name ||
+      !baseUnitName ||
+      !baseUnitShort ||
+      !Number.isSafeInteger(reorderLevel) ||
+      reorderLevel < 0 ||
+      !Number.isFinite(unitPrice) ||
+      unitPrice < 0 ||
+      (hasPack &&
+        (!packName ||
+          !Number.isSafeInteger(packFactor) ||
+          packFactor < 2 ||
+          !Number.isFinite(packPrice) ||
+          packPrice < 0)) ||
+      (!hasSingle && !hasPack) ||
+      (defaultUnit === "single" && !hasSingle) ||
+      (defaultUnit === "pack" && !hasPack)
+    ) {
+      setProductError(
+        "Enter valid product, base-unit, reorder and selling-unit details.",
+      );
       return;
     }
 
     setCreatingProduct(true);
     try {
-      const { error } = await client.rpc("create_catalog_product", {
+      const units = [
+        {
+          unit_role: "single",
+          unit_name: baseUnitName,
+          conversion_factor: 1,
+          price: canManagePrices ? unitPrice : 0,
+          barcode: null,
+          is_default: defaultUnit === "single",
+          allow_sale: hasSingle,
+          position: 0,
+        },
+        ...(hasPack
+          ? [
+              {
+                unit_role: "pack",
+                unit_name: packName,
+                conversion_factor: packFactor,
+                price: canManagePrices ? packPrice : 0,
+                barcode:
+                  String(formData.get("pack-barcode") ?? "").trim() || null,
+                is_default: defaultUnit === "pack",
+                allow_sale: true,
+                position: 1,
+              },
+            ]
+          : []),
+      ];
+      const { error } = await client.rpc("create_catalog_product_with_units", {
         p_tenant_id: tenantId,
         p_sku: sku,
         p_name: name,
         p_unit_price: canManagePrices ? unitPrice : 0,
         p_description: String(formData.get("description") ?? "").trim() || null,
+        p_base_unit_name: baseUnitName,
+        p_base_unit_short: baseUnitShort,
+        p_reorder_level_base: reorderLevel,
+        p_allow_break_pack_sale: formData.get("allow-break-pack") === "on",
+        p_units: units,
       });
 
       if (error) throw new Error(error.message);
       form.reset();
       setProductMessage("Product added to this business catalog.");
+      setCreateDrawerOpen(false);
       setReloadCount((count) => count + 1);
     } catch (error) {
       setProductError(
@@ -458,11 +506,11 @@ export function BranchCatalog({
     if (
       !Number.isFinite(quantityDelta) ||
       quantityDelta === 0 ||
-      Math.abs(quantityDelta) > 99999999999.999 ||
-      Math.round(quantityDelta * 1000) / 1000 !== quantityDelta
+      Math.abs(quantityDelta) > 99999999999 ||
+      !Number.isSafeInteger(quantityDelta)
     ) {
       setAdjustmentError(
-        "Enter a non-zero stock change within the supported range and with at most three decimals.",
+        "Enter a non-zero whole-number change in base units.",
       );
       return;
     }
@@ -490,6 +538,11 @@ export function BranchCatalog({
           productId,
           quantityDelta,
           reason,
+          unitSold:
+            inventory.find((entry) => entry.product_id === productId)
+              ?.base_unit_name ?? "unit",
+          unitFactor: 1,
+          unitQty: Math.abs(quantityDelta),
         });
         queued = true;
         form.reset();
@@ -543,13 +596,19 @@ export function BranchCatalog({
           "Offline stock adjustments require a registered sync device and cross-tab locking.",
         );
       }
-      const { error } = await client.rpc("adjust_stock", {
+      const item = inventory.find((entry) => entry.product_id === productId);
+      const { error } = await client.rpc("adjust_stock_units", {
         p_event_id: crypto.randomUUID(),
         p_tenant_id: tenantId,
         p_branch_id: branchId,
         p_product_id: productId,
-        p_quantity_delta: quantityDelta,
+        p_quantity_delta_base: quantityDelta,
         p_reason: reason,
+        p_unit_sold: item?.base_unit_name ?? "unit",
+        p_unit_factor: 1,
+        p_unit_qty: Math.abs(quantityDelta),
+        p_device_id: null,
+        p_device_sequence: null,
       });
 
       if (error) throw new Error(error.message);
@@ -576,6 +635,151 @@ export function BranchCatalog({
       setReloadCount((count) => count + 1);
     } finally {
       setAdjustingProduct(null);
+    }
+  }
+
+  async function saveProductUnits(
+    event: FormEvent<HTMLFormElement>,
+    item: InventoryItem,
+  ) {
+    event.preventDefault();
+    setProductError("");
+    setProductMessage("");
+    if (!canWrite) {
+      setProductError("Reconnect and load inventory before changing selling units.");
+      return;
+    }
+    const formData = new FormData(event.currentTarget);
+    const baseUnitName = String(formData.get("edit-base-unit-name") ?? "").trim();
+    const baseUnitShort = String(formData.get("edit-base-unit-short") ?? "").trim();
+    const reorderLevel = Number(formData.get("edit-reorder-level"));
+    const hasSingle = formData.get("edit-has-single") === "on";
+    const hasPack = formData.get("edit-has-pack") === "on";
+    const defaultUnit = String(formData.get("edit-default-unit") ?? "");
+    const packName = String(formData.get("edit-pack-name") ?? "").trim();
+    const packFactor = Number(formData.get("edit-pack-factor"));
+    const singleUnit = item.selling_units.find((unit) => unit.unit_role === "single");
+    const packUnit = item.selling_units.find((unit) => unit.unit_role === "pack");
+    const singlePrice = canManagePrices
+      ? Number(formData.get("edit-single-price"))
+      : Number(singleUnit?.price ?? 0);
+    const packPrice = canManagePrices
+      ? Number(formData.get("edit-pack-price"))
+      : Number(packUnit?.price ?? 0);
+    if (
+      !baseUnitName ||
+      !baseUnitShort ||
+      !Number.isSafeInteger(reorderLevel) ||
+      reorderLevel < 0 ||
+      (!hasSingle && !hasPack) ||
+      (defaultUnit === "single" && !hasSingle) ||
+      (defaultUnit === "pack" && !hasPack) ||
+      !Number.isFinite(singlePrice) ||
+      singlePrice < 0 ||
+      (hasPack &&
+        (!packName ||
+          !Number.isSafeInteger(packFactor) ||
+          packFactor < 2 ||
+          !Number.isFinite(packPrice) ||
+          packPrice < 0))
+    ) {
+      setProductError("Enter valid base-unit and selling-unit settings.");
+      return;
+    }
+    const units = [
+      ...(hasSingle
+        ? [{
+            ...(singleUnit ? { id: singleUnit.id } : {}),
+            unit_role: "single",
+            unit_name: baseUnitName,
+            conversion_factor: 1,
+            price: singlePrice,
+            barcode: String(formData.get("edit-single-barcode") ?? "").trim() || null,
+            is_default: defaultUnit === "single",
+            allow_sale: true,
+            position: 0,
+          }]
+        : []),
+      ...(hasPack
+        ? [{
+            ...(packUnit ? { id: packUnit.id } : {}),
+            unit_role: "pack",
+            unit_name: packName,
+            conversion_factor: packFactor,
+            price: packPrice,
+            barcode: String(formData.get("edit-pack-barcode") ?? "").trim() || null,
+            is_default: defaultUnit === "pack",
+            allow_sale: true,
+            position: 1,
+          }]
+        : []),
+    ];
+    setCreatingProduct(true);
+    try {
+      const { error } = await client.rpc("save_product_selling_units", {
+        p_tenant_id: tenantId,
+        p_product_id: item.product_id,
+        p_base_unit_name: baseUnitName,
+        p_base_unit_short: baseUnitShort,
+        p_reorder_level_base: reorderLevel,
+        p_allow_break_pack_sale:
+          formData.get("edit-allow-break-pack") === "on",
+        p_units: units,
+      });
+      if (error) throw new Error(error.message);
+      setProductMessage(`Selling units updated for ${item.name}.`);
+      setUnitsProductId(null);
+      setReloadCount((count) => count + 1);
+    } catch (error) {
+      setProductError(
+        error instanceof Error ? error.message : "Unable to update selling units.",
+      );
+    } finally {
+      setCreatingProduct(false);
+    }
+  }
+
+  async function recordStocktake(
+    event: FormEvent<HTMLFormElement>,
+    item: InventoryItem,
+  ) {
+    event.preventDefault();
+    setStocktakeError("");
+    setStocktakeMessage("");
+    const formData = new FormData(event.currentTarget);
+    const packUnitId = String(formData.get("stocktake-pack-unit") ?? "");
+    const packQuantity = Number(formData.get("stocktake-packs") ?? 0);
+    const singleQuantity = Number(formData.get("stocktake-singles"));
+    if (
+      !Number.isSafeInteger(packQuantity) ||
+      packQuantity < 0 ||
+      !Number.isSafeInteger(singleQuantity) ||
+      singleQuantity < 0 ||
+      (packQuantity > 0 && !packUnitId)
+    ) {
+      setStocktakeError("Enter whole, non-negative pack and single counts.");
+      return;
+    }
+    setStocktakeProduct(item.product_id);
+    try {
+      const { error } = await client.rpc("record_stocktake", {
+        p_event_id: crypto.randomUUID(),
+        p_tenant_id: tenantId,
+        p_branch_id: branchId,
+        p_product_id: item.product_id,
+        p_pack_unit_id: packUnitId || null,
+        p_pack_quantity: packQuantity,
+        p_single_quantity: singleQuantity,
+      });
+      if (error) throw new Error(error.message);
+      setStocktakeMessage(`Count saved: ${item.name}.`);
+      setReloadCount((count) => count + 1);
+    } catch (error) {
+      setStocktakeError(
+        error instanceof Error ? error.message : "Unable to save stocktake.",
+      );
+    } finally {
+      setStocktakeProduct(null);
     }
   }
 
@@ -622,11 +826,30 @@ export function BranchCatalog({
   return (
     <section className="branch-catalog" aria-label="Branch catalog and stock">
       <div className="branch-catalog-heading">
-        <div>
-          <div className="auth-kicker">CATALOG & INVENTORY</div>
-          <h2>Products at this branch</h2>
+        <div className="catalog-summary-chips">
+          <Chip icon="products" tone="primary">
+            {inventory.length.toLocaleString()} products
+          </Chip>
+          <Chip icon="warning" tone="tertiary">
+            {inventory.filter((item) => Number(item.quantity_on_hand) <= item.reorder_level_base).length.toLocaleString()} low stock
+          </Chip>
         </div>
+        <div className="catalog-heading-actions">
+          {canManageProducts && (
+            <Button
+              onClick={() => {
+                setProductError("");
+                setProductMessage("");
+                setCreateDrawerOpen(true);
+              }}
+              type="button"
+              variant="filled"
+            >
+              <BootstrapIcon name="plus" /> Add product
+            </Button>
+          )}
         <button
+          aria-label="Refresh catalog"
           className="catalog-refresh"
           disabled={!isOnline}
           onClick={() => setReloadCount((count) => count + 1)}
@@ -634,6 +857,7 @@ export function BranchCatalog({
         >
           Refresh
         </button>
+        </div>
       </div>
 
       {!isOnline && (
@@ -663,20 +887,52 @@ export function BranchCatalog({
       )}
 
       {canManageProducts && (
-        <details
-          className="catalog-create"
-          open={startCreate || inventory.length === 0}
+        <Drawer
+          onClose={() => setCreateDrawerOpen(false)}
+          open={createDrawerOpen}
+          title="Add a product"
         >
-          <summary>Add a product</summary>
           <form className="auth-form catalog-form" onSubmit={createProduct}>
             <label htmlFor="catalog-sku">SKU</label>
             <input disabled={!canWrite} id="catalog-sku" maxLength={80} name="sku" required />
             <label htmlFor="catalog-name">Product name</label>
             <input disabled={!canWrite} id="catalog-name" maxLength={200} name="name" required />
+            <fieldset className="catalog-unit-editor">
+              <legend>Base unit</legend>
+              <label htmlFor="catalog-base-unit">Unit name</label>
+              <input
+                defaultValue="piece"
+                disabled={!canWrite}
+                id="catalog-base-unit"
+                maxLength={40}
+                name="base-unit-name"
+                required
+              />
+              <label htmlFor="catalog-base-short">Short label</label>
+              <input
+                defaultValue="pcs"
+                disabled={!canWrite}
+                id="catalog-base-short"
+                maxLength={12}
+                name="base-unit-short"
+                required
+              />
+              <label htmlFor="catalog-reorder">Reorder level (base units)</label>
+              <input
+                defaultValue="5"
+                disabled={!canWrite}
+                id="catalog-reorder"
+                min="0"
+                name="reorder-level"
+                required
+                step="1"
+                type="number"
+              />
+            </fieldset>
             {canManagePrices && (
               <>
                 <label htmlFor="catalog-price">
-                  Selling price ({currencyCode})
+                  Single price ({currencyCode})
                 </label>
                 <input
                   id="catalog-price"
@@ -687,8 +943,78 @@ export function BranchCatalog({
                   step="0.0001"
                   type="number"
                 />
+                <label htmlFor="catalog-pack-price">
+                  Pack price ({currencyCode})
+                </label>
+                <input
+                  id="catalog-pack-price"
+                  disabled={!canWrite}
+                  min="0"
+                  name="pack-price"
+                  step="0.0001"
+                  type="number"
+                />
               </>
             )}
+            <fieldset className="catalog-unit-editor">
+              <legend>Selling units</legend>
+              <label className="catalog-unit-toggle">
+                <input
+                  defaultChecked
+                  disabled={!canWrite}
+                  name="has-single"
+                  type="checkbox"
+                />
+                Sell individual base units
+              </label>
+              <label className="catalog-unit-toggle">
+                <input disabled={!canWrite} name="has-pack" type="checkbox" />
+                Sell packs
+              </label>
+              <label htmlFor="catalog-pack-name">Pack name</label>
+              <input
+                defaultValue="Pack"
+                disabled={!canWrite}
+                id="catalog-pack-name"
+                maxLength={60}
+                name="pack-name"
+              />
+              <label htmlFor="catalog-pack-factor">Base units per pack</label>
+              <input
+                disabled={!canWrite}
+                id="catalog-pack-factor"
+                min="2"
+                name="pack-factor"
+                step="1"
+                type="number"
+              />
+              <label htmlFor="catalog-pack-barcode">Pack barcode (optional)</label>
+              <input
+                disabled={!canWrite}
+                id="catalog-pack-barcode"
+                maxLength={128}
+                name="pack-barcode"
+              />
+              <label htmlFor="catalog-default-unit">Default selling unit</label>
+              <select
+                className="catalog-select"
+                disabled={!canWrite}
+                defaultValue="single"
+                id="catalog-default-unit"
+                name="default-unit"
+              >
+                <option value="single">Single</option>
+                <option value="pack">Pack</option>
+              </select>
+              <label className="catalog-unit-toggle">
+                <input
+                  disabled={!canWrite}
+                  name="allow-break-pack"
+                  type="checkbox"
+                />
+                Allow selling singles from sealed packs
+              </label>
+            </fieldset>
             <label htmlFor="catalog-description">Description (optional)</label>
             <input disabled={!canWrite} id="catalog-description" maxLength={1000} name="description" />
             {productError && (
@@ -701,11 +1027,160 @@ export function BranchCatalog({
               {creatingProduct ? "Adding product…" : "Add product"}
             </button>
           </form>
-        </details>
+        </Drawer>
       )}
+      {canManageProducts &&
+        (() => {
+          const item = inventory.find(
+            (entry) => entry.product_id === unitsProductId,
+          );
+          if (!item) return null;
+          const singleUnit = item.selling_units.find(
+            (unit) => unit.unit_role === "single",
+          );
+          const packUnit = item.selling_units.find(
+            (unit) => unit.unit_role === "pack",
+          );
+          const defaultRole =
+            item.selling_units.find((unit) => unit.is_default)?.unit_role ??
+            "single";
+          return (
+            <Drawer
+              onClose={() => setUnitsProductId(null)}
+              open
+              title={`Selling units · ${item.name}`}
+            >
+              <form
+                className="auth-form catalog-form"
+                onSubmit={(event) => void saveProductUnits(event, item)}
+              >
+                <fieldset className="catalog-unit-editor">
+                  <legend>Base unit and reorder point</legend>
+                  <label htmlFor={`edit-base-name-${item.product_id}`}>Base unit name</label>
+                  <input
+                    defaultValue={item.base_unit_name}
+                    id={`edit-base-name-${item.product_id}`}
+                    maxLength={40}
+                    name="edit-base-unit-name"
+                    required
+                  />
+                  <label htmlFor={`edit-base-short-${item.product_id}`}>Short label</label>
+                  <input
+                    defaultValue={item.base_unit_short}
+                    id={`edit-base-short-${item.product_id}`}
+                    maxLength={12}
+                    name="edit-base-unit-short"
+                    required
+                  />
+                  <label htmlFor={`edit-reorder-${item.product_id}`}>Reorder level (base units)</label>
+                  <input
+                    defaultValue={item.reorder_level_base}
+                    id={`edit-reorder-${item.product_id}`}
+                    min="0"
+                    name="edit-reorder-level"
+                    required
+                    step="1"
+                    type="number"
+                  />
+                </fieldset>
+                <fieldset className="catalog-unit-editor">
+                  <legend>Selling unit configuration</legend>
+                  <label className="catalog-unit-toggle">
+                    <input
+                      defaultChecked={singleUnit?.allow_sale ?? false}
+                      name="edit-has-single"
+                      type="checkbox"
+                    />
+                    Sell single base units
+                  </label>
+                  <label htmlFor={`edit-single-price-${item.product_id}`}>Single price ({currencyCode})</label>
+                  <input
+                    defaultValue={Number(singleUnit?.price ?? item.unit_price)}
+                    disabled={!canManagePrices}
+                    id={`edit-single-price-${item.product_id}`}
+                    min="0"
+                    name="edit-single-price"
+                    step="0.0001"
+                    type="number"
+                  />
+                  <label htmlFor={`edit-single-barcode-${item.product_id}`}>Single barcode</label>
+                  <input
+                    defaultValue={singleUnit?.barcode ?? ""}
+                    id={`edit-single-barcode-${item.product_id}`}
+                    maxLength={128}
+                    name="edit-single-barcode"
+                  />
+                  <label className="catalog-unit-toggle">
+                    <input
+                      defaultChecked={packUnit?.allow_sale ?? false}
+                      name="edit-has-pack"
+                      type="checkbox"
+                    />
+                    Sell packs
+                  </label>
+                  <label htmlFor={`edit-pack-name-${item.product_id}`}>Pack name</label>
+                  <input
+                    defaultValue={packUnit?.unit_name ?? "Pack"}
+                    id={`edit-pack-name-${item.product_id}`}
+                    maxLength={60}
+                    name="edit-pack-name"
+                  />
+                  <label htmlFor={`edit-pack-factor-${item.product_id}`}>Base units per pack</label>
+                  <input
+                    defaultValue={packUnit?.conversion_factor ?? 12}
+                    id={`edit-pack-factor-${item.product_id}`}
+                    min="2"
+                    name="edit-pack-factor"
+                    step="1"
+                    type="number"
+                  />
+                  <label htmlFor={`edit-pack-price-${item.product_id}`}>Pack price ({currencyCode})</label>
+                  <input
+                    defaultValue={Number(packUnit?.price ?? 0)}
+                    disabled={!canManagePrices}
+                    id={`edit-pack-price-${item.product_id}`}
+                    min="0"
+                    name="edit-pack-price"
+                    step="0.0001"
+                    type="number"
+                  />
+                  <label htmlFor={`edit-pack-barcode-${item.product_id}`}>Pack barcode</label>
+                  <input
+                    defaultValue={packUnit?.barcode ?? ""}
+                    id={`edit-pack-barcode-${item.product_id}`}
+                    maxLength={128}
+                    name="edit-pack-barcode"
+                  />
+                  <label htmlFor={`edit-default-unit-${item.product_id}`}>Default selling unit</label>
+                  <select
+                    className="catalog-select"
+                    defaultValue={defaultRole}
+                    id={`edit-default-unit-${item.product_id}`}
+                    name="edit-default-unit"
+                  >
+                    <option value="single">Single</option>
+                    <option value="pack">Pack</option>
+                  </select>
+                  <label className="catalog-unit-toggle">
+                    <input
+                      defaultChecked={item.allow_break_pack_sale}
+                      name="edit-allow-break-pack"
+                      type="checkbox"
+                    />
+                    Allow selling singles from sealed packs
+                  </label>
+                </fieldset>
+                {productError && <p className="auth-error" role="alert">{productError}</p>}
+                <Button disabled={!canWrite || creatingProduct} type="submit">
+                  {creatingProduct ? "Saving units…" : "Save selling units"}
+                </Button>
+              </form>
+            </Drawer>
+          );
+        })()}
 
       {loadState === "loading" ? (
-        <div className="auth-loading" role="status">Loading inventory…</div>
+        <LoadingSkeleton label="Loading inventory…" />
       ) : loadState === "error" ? (
         <>
           <p className="auth-error" role="alert">{loadError}</p>
@@ -730,9 +1205,16 @@ export function BranchCatalog({
                   <small>{item.sku}</small>
                 </div>
                 <div className="catalog-item-values">
-                  <span>{formatAmount(item.unit_price, currencyCode)}</span>
-                  <strong className={`catalog-stock-badge ${Number(item.quantity_on_hand) <= 5 ? "catalog-stock-low" : ""}`}>
-                    {Number(item.quantity_on_hand) <= 5 ? "Low stock" : "In stock"} · {formatQuantity(item.quantity_on_hand)}
+                  <span>
+                    {item.selling_units
+                      .filter((unit) => unit.allow_sale)
+                      .map((unit) =>
+                        `${unit.unit_name}: ${formatAmount(unit.price, currencyCode)}`,
+                      )
+                      .join(" · ")}
+                  </span>
+                  <strong className={`catalog-stock-badge ${Number(item.quantity_on_hand) <= item.reorder_level_base ? "catalog-stock-low" : ""}`}>
+                    {Number(item.quantity_on_hand) <= item.reorder_level_base ? "Low stock" : "In stock"} · {formatBaseStock(item)}
                   </strong>
                 </div>
               </div>
@@ -773,6 +1255,19 @@ export function BranchCatalog({
                 </details>
               )}
               {canManageProducts && (
+                <Button
+                  onClick={() => {
+                    setProductError("");
+                    setProductMessage("");
+                    setUnitsProductId(item.product_id);
+                  }}
+                  type="button"
+                  variant="outlined"
+                >
+                  Selling units
+                </Button>
+              )}
+              {canManageProducts && (
                 <details className="catalog-item-action">
                   <summary>Adjust stock</summary>
                   <form
@@ -780,14 +1275,15 @@ export function BranchCatalog({
                     onSubmit={(event) => adjustStock(event, item.product_id)}
                   >
                     <label htmlFor={`stock-delta-${item.product_id}`}>
-                      Quantity change (+ receive, − remove)
+                      Change in {item.base_unit_name} (+ receive, − remove)
                     </label>
                     <input
                       id={`stock-delta-${item.product_id}`}
                       disabled={!canAdjustStock}
                       name="quantity-delta"
                       required
-                      step="0.001"
+                      min="-99999999999"
+                      step="1"
                       type="number"
                     />
                     <label htmlFor={`stock-reason-${item.product_id}`}>Reason</label>
@@ -820,6 +1316,103 @@ export function BranchCatalog({
                         : "Save adjustment"}
                     </button>
                   </form>
+                </details>
+              )}
+              {canManageProducts && (
+                <details className="catalog-item-action">
+                  <summary>Stocktake</summary>
+                  {(() => {
+                    const packUnit = item.selling_units
+                      .filter((unit) => unit.unit_role === "pack")
+                      .sort(
+                        (left, right) =>
+                          right.conversion_factor - left.conversion_factor,
+                      )[0];
+                    const counts = stocktakeCounts[item.product_id] ?? {
+                      unitId: packUnit?.id ?? "",
+                      packs: "0",
+                      singles: "0",
+                    };
+                    const baseCount =
+                      (Number(counts.packs) || 0) *
+                        (packUnit?.conversion_factor ?? 1) +
+                      (Number(counts.singles) || 0);
+                    return (
+                      <form
+                        className="catalog-inline-form"
+                        onSubmit={(event) => recordStocktake(event, item)}
+                      >
+                        {packUnit && (
+                          <>
+                            <label htmlFor={`stocktake-packs-${item.product_id}`}>
+                              {packUnit.unit_name} count
+                            </label>
+                            <input
+                              disabled={stocktakeProduct !== null}
+                              id={`stocktake-packs-${item.product_id}`}
+                              min="0"
+                              name="stocktake-packs"
+                              onChange={(event) =>
+                                setStocktakeCounts((current) => ({
+                                  ...current,
+                                  [item.product_id]: {
+                                    ...counts,
+                                    packs: event.target.value,
+                                  },
+                                }))
+                              }
+                              step="1"
+                              type="number"
+                              value={counts.packs}
+                            />
+                            <input
+                              name="stocktake-pack-unit"
+                              type="hidden"
+                              value={packUnit.id}
+                            />
+                          </>
+                        )}
+                        <label htmlFor={`stocktake-singles-${item.product_id}`}>
+                          Singles ({item.base_unit_short})
+                        </label>
+                        <input
+                          disabled={stocktakeProduct !== null}
+                          id={`stocktake-singles-${item.product_id}`}
+                          min="0"
+                          name="stocktake-singles"
+                          onChange={(event) =>
+                            setStocktakeCounts((current) => ({
+                              ...current,
+                              [item.product_id]: {
+                                ...counts,
+                                singles: event.target.value,
+                              },
+                            }))
+                          }
+                          required
+                          step="1"
+                          type="number"
+                          value={counts.singles}
+                        />
+                        <output aria-live="polite">
+                          = {baseCount.toLocaleString()} {item.base_unit_short}
+                        </output>
+                        {stocktakeError && (
+                          <p className="auth-error" role="alert">{stocktakeError}</p>
+                        )}
+                        {stocktakeMessage && (
+                          <p className="auth-message" role="status">{stocktakeMessage}</p>
+                        )}
+                        <button
+                          className="auth-button"
+                          disabled={stocktakeProduct !== null || !isOnline}
+                          type="submit"
+                        >
+                          {stocktakeProduct === item.product_id ? "Saving count…" : "Save stocktake"}
+                        </button>
+                      </form>
+                    );
+                  })()}
                 </details>
               )}
             </article>

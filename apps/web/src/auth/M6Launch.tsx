@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { supabaseConfiguration } from "../lib/supabase";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { Badge } from "../components/M3Primitives";
 
 type Readiness = {
   backup_restore: string;
@@ -320,15 +322,18 @@ export function M6Launch({
     passedGateEvidence &&
     passedPilotSignoff &&
     passedHardware;
+  const passedPrerequisiteCount = [
+    launchGatesPassed,
+    passedGateEvidence,
+    passedPilotSignoff,
+    passedHardware,
+  ].filter(Boolean).length;
 
   return (
     <section className="m6-launch" aria-label="Launch readiness">
       <div className="m6-heading">
-        <div>
-          <div className="auth-kicker">OPERATIONAL CONTROLS</div>
-          <h2>Operational readiness</h2>
-        </div>
         <button
+          aria-label="Refresh launch readiness"
           className="catalog-refresh"
           disabled={!isOnline || loading || working}
           onClick={() => setReload((value) => value + 1)}
@@ -345,7 +350,7 @@ export function M6Launch({
         </p>
       )}
       {loading ? (
-        <div className="auth-loading" role="status">Loading readiness…</div>
+        <LoadingSkeleton label="Loading readiness…" />
       ) : (
         <div className="m6-grid">
           <div className={`m6-panel m6-go-eligibility ${canGo ? "m6-go-ready" : ""}`}>
@@ -355,6 +360,21 @@ export function M6Launch({
                 ? "Every launch prerequisite is recorded."
                 : "Go remains blocked until the remaining prerequisites are passed."}
             </p>
+            <div className="m6-readiness-progress">
+              <div
+                aria-label={`${passedPrerequisiteCount} of 4 launch prerequisites passed`}
+                aria-valuemax={4}
+                aria-valuemin={0}
+                aria-valuenow={passedPrerequisiteCount}
+                className="m6-progress-track"
+                role="progressbar"
+              >
+                <span style={{ width: `${(passedPrerequisiteCount / 4) * 100}%` }} />
+              </div>
+              <Badge tone={canGo ? "secondary" : "tertiary"}>
+                {passedPrerequisiteCount} of 4 prerequisites
+              </Badge>
+            </div>
             <ul>
               <li className={launchGatesPassed ? "m6-prerequisite-passed" : ""}>
                 Five launch gates passed

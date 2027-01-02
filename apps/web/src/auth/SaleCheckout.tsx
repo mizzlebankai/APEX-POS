@@ -1,27 +1,47 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EncryptedSessionStorage } from "../../../../packages/sync/src/encryptedSessionStorage.mjs";
 import { EncryptedOfflineStore } from "../../../../packages/sync/src/encryptedOfflineStore.mjs";
 import { SaleOutbox } from "../../../../packages/sync/src/saleOutbox.mjs";
 import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { BootstrapIcon } from "../components/BootstrapIcon";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { Badge, Button, SegmentedControl } from "../components/M3Primitives";
+import {
+  formatBaseStock,
+  parseMixedInventoryItem,
+  saleUnits,
+  type MixedInventoryItem,
+  type SellingUnit,
+} from "../lib/mixedUnits";
 
-type InventoryItem = {
-  product_id: string;
-  sku: string;
-  name: string;
+type InventoryItem = MixedInventoryItem;
+
+type CartLine = InventoryItem & {
+  quantity: number;
+  selling_unit_id: string;
+  selling_unit_name: string;
+  selling_unit_role: SellingUnit["unit_role"];
+  unit_factor: number;
   unit_price: number | string;
-  quantity_on_hand: number | string;
 };
-
-type CartLine = InventoryItem & { quantity: number };
 
 type SaleRequest = {
   id: string;
   tenantId: string;
   branchId: string;
   currencyCode: string;
-  lines: { product_id: string; quantity: string }[];
+  lines: {
+    product_id: string;
+    selling_unit_id?: string;
+    quantity: string;
+  }[];
   payments: { method: "cash"; amount: string }[];
 };
 
@@ -29,7 +49,11 @@ type MomoDraft = {
   id: string;
   tenantId: string;
   branchId: string;
-  lines: { product_id: string; quantity: string }[];
+  lines: {
+    product_id: string;
+    selling_unit_id?: string;
+    quantity: string;
+  }[];
   msisdn: string;
 };
 
@@ -41,7 +65,11 @@ type PendingMomoPayment = {
   amount: string;
   currencyCode: string;
   requestState: "created" | "accepted" | "unknown";
-  lines: { product_id: string; quantity: string }[];
+  lines: {
+    product_id: string;
+    selling_unit_id?: string;
+    quantity: string;
+  }[];
 };
 
 type Receipt = {
@@ -90,6 +118,8 @@ export function SaleCheckout({
 }) {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [barcodeSelection, setBarcodeSelection] =
+    useState<InventoryItem | null>(null);
   const [search, setSearch] = useState("");
   const [stockFilter, setStockFilter] = useState<"all" | "low" | "healthy">("all");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -127,7 +157,7 @@ export function SaleCheckout({
   const canCheckout = ["owner", "admin", "manager", "cashier"].includes(role);
 
   useEffect(() => {
-    function focusProductSearch(event: KeyboardEvent) {
+    function focusProductSearch(event: globalThis.KeyboardEvent) {
       if (
         event.key !== "/" ||
         event.altKey ||
@@ -195,24 +225,35 @@ export function SaleCheckout({
           if (!Array.isArray(cached)) {
             throw new Error("The encrypted inventory snapshot is invalid.");
           }
+          const cachedItems = cached.map(parseMixedInventoryItem);
           const queued = saleOutbox ? await saleOutbox.load() : [];
           const reserved = new Map<string, number>();
           queued.forEach((sale) =>
             sale.lines.forEach((line) => {
+              const product = cachedItems.find(
+                (item) => item.product_id === line.product_id,
+              );
+              const unit =
+                product?.selling_units.find(
+                  (sellingUnit) => sellingUnit.id === line.selling_unit_id,
+                ) ??
+                product?.selling_units.find(
+                  (sellingUnit) => sellingUnit.is_default,
+                );
               reserved.set(
                 line.product_id,
-                (reserved.get(line.product_id) ?? 0) + Number(line.quantity),
+                (reserved.get(line.product_id) ?? 0) +
+                  Number(line.quantity) * (unit?.conversion_factor ?? 1),
               );
             }),
           );
-          const items = cached.map((item: InventoryItem) => ({
+          const items = cachedItems.map((item) => ({
             ...item,
-            quantity_on_hand:
-              Math.max(
-                0,
-                Number(item.quantity_on_hand) -
-                  (reserved.get(item.product_id) ?? 0),
-              ).toFixed(3),
+            quantity_on_hand: Math.max(
+              0,
+              Number(item.quantity_on_hand) -
+                (reserved.get(item.product_id) ?? 0),
+            ),
           }));
           if (active) {
             setInventory(items);
@@ -232,7 +273,7 @@ export function SaleCheckout({
       }
 
       try {
-        const { data, error } = await client.rpc("get_branch_inventory", {
+        const { data, error } = await client.rpc("get_branch_inventory_units", {
           p_tenant_id: tenantId,
           p_branch_id: branchId,
         });
@@ -240,18 +281,7 @@ export function SaleCheckout({
         if (!Array.isArray(data)) {
           throw new Error("The branch inventory response was invalid.");
         }
-        const items = data.map((item: InventoryItem) => {
-          if (
-            typeof item.product_id !== "string" ||
-            typeof item.sku !== "string" ||
-            typeof item.name !== "string" ||
-            !Number.isFinite(Number(item.unit_price)) ||
-            !Number.isFinite(Number(item.quantity_on_hand))
-          ) {
-            throw new Error("The branch inventory contains an invalid product.");
-          }
-          return item;
-        });
+        const items = data.map(parseMixedInventoryItem);
         if (active) {
           setInventory(items);
           setLoadState("ready");
@@ -316,13 +346,27 @@ export function SaleCheckout({
         for (const sale of queue) {
           if (!active) return;
           try {
-            const { data, error } = await client.rpc("complete_sale", {
-              p_sale_id: sale.saleId,
-              p_tenant_id: sale.tenantId,
-              p_branch_id: sale.branchId,
-              p_lines: sale.lines,
-              p_payments: sale.payments,
-            });
+            const mixedUnits = sale.lines.every(
+              (line) => typeof line.selling_unit_id === "string" && line.selling_unit_id.length > 0,
+            );
+            const { data, error } = mixedUnits
+              ? await client.rpc("complete_sale_with_units", {
+                  p_sale_id: sale.saleId,
+                  p_tenant_id: sale.tenantId,
+                  p_branch_id: sale.branchId,
+                  p_lines: sale.lines,
+                  p_payments: sale.payments,
+                })
+              : await client.rpc("complete_sale", {
+                  p_sale_id: sale.saleId,
+                  p_tenant_id: sale.tenantId,
+                  p_branch_id: sale.branchId,
+                  p_lines: sale.lines.map(({ product_id, quantity }) => ({
+                    product_id,
+                    quantity,
+                  })),
+                  p_payments: sale.payments,
+                });
             if (error) throw new Error(error.message);
             if (data !== sale.saleId) {
               throw new Error("The server returned an unexpected sale identifier.");
@@ -456,6 +500,10 @@ export function SaleCheckout({
             }
             return {
               product_id: line.product_id,
+              ...("selling_unit_id" in line &&
+              typeof line.selling_unit_id === "string"
+                ? { selling_unit_id: line.selling_unit_id }
+                : {}),
               quantity: String(line.quantity),
             };
           });
@@ -499,12 +547,21 @@ export function SaleCheckout({
         const matches =
           query.length === 0 ||
           item.name.toLocaleLowerCase().includes(query) ||
-          item.sku.toLocaleLowerCase().includes(query);
+          item.sku.toLocaleLowerCase().includes(query) ||
+          item.product_barcodes.some((barcode) =>
+            barcode.toLocaleLowerCase().includes(query),
+          ) ||
+          item.selling_units.some((unit) =>
+            (unit.barcode ?? "").toLocaleLowerCase().includes(query),
+          );
         const quantity = Number(item.quantity_on_hand);
         const matchesStock =
           stockFilter === "all" ||
-          (stockFilter === "low" && quantity > 0 && quantity <= 5) ||
-          (stockFilter === "healthy" && quantity > 5);
+          (stockFilter === "low" &&
+            quantity > 0 &&
+            quantity <= item.reorder_level_base) ||
+          (stockFilter === "healthy" &&
+            quantity > item.reorder_level_base);
         return matches && quantity > 0 && matchesStock;
       })
       .slice(0, 20);
@@ -525,40 +582,171 @@ export function SaleCheckout({
     cart.length > 0 &&
     !submitting;
 
-  function addToCart(item: InventoryItem) {
+  function addToCart(item: InventoryItem, unit: SellingUnit) {
     setSaleError("");
     setSaleMessage("");
+    const usedBase = cart
+      .filter((line) => line.product_id === item.product_id)
+      .reduce((sum, line) => sum + line.quantity * line.unit_factor, 0);
+    if (
+      usedBase + unit.conversion_factor >
+      Number(item.quantity_on_hand)
+    ) {
+      setSaleError(`Not enough ${item.base_unit_short} in stock for that unit.`);
+      return;
+    }
+    if (!item.allow_break_pack_sale && unit.unit_role === "single") {
+      const packFactor = saleUnits(item)
+        .filter((sellingUnit) => sellingUnit.unit_role === "pack")
+        .reduce(
+          (largest, sellingUnit) =>
+            Math.max(largest, sellingUnit.conversion_factor),
+          1,
+        );
+      const looseStock =
+        packFactor > 1
+          ? Number(item.quantity_on_hand) % packFactor
+          : Number(item.quantity_on_hand);
+      const singlesInCart = cart
+        .filter(
+          (line) =>
+            line.product_id === item.product_id &&
+            line.selling_unit_role === "single",
+        )
+        .reduce((sum, line) => sum + line.quantity, 0);
+      if (singlesInCart + 1 > looseStock) {
+        setSaleError(
+          `Only ${looseStock} loose ${item.base_unit_short} remain; this product does not allow breaking sealed packs.`,
+        );
+        return;
+      }
+    }
+    const lineKey = `${item.product_id}:${unit.id || "legacy-single"}`;
     setCart((current) => {
-      const line = current.find((entry) => entry.product_id === item.product_id);
+      const line = current.find(
+        (entry) =>
+          `${entry.product_id}:${entry.selling_unit_id || "legacy-single"}` ===
+          lineKey,
+      );
       if (line) {
-        if (line.quantity + 1 > Number(item.quantity_on_hand)) return current;
         return current.map((entry) =>
-          entry.product_id === item.product_id
+          entry === line
             ? { ...entry, quantity: entry.quantity + 1 }
             : entry,
         );
       }
-      return [...current, { ...item, quantity: 1 }];
+      return [
+        ...current,
+        {
+          ...item,
+          quantity: 1,
+          selling_unit_id: unit.id,
+          selling_unit_name: unit.unit_name,
+          selling_unit_role: unit.unit_role,
+          unit_factor: unit.conversion_factor,
+          unit_price: unit.price,
+        },
+      ];
     });
   }
 
-  function updateQuantity(productId: string, quantity: number) {
+  function updateQuantity(
+    productId: string,
+    sellingUnitId: string,
+    quantity: number,
+  ) {
+    const target = cart.find(
+      (line) =>
+        line.product_id === productId &&
+        line.selling_unit_id === sellingUnitId,
+    );
+    if (!target) return;
+    setSaleError("");
+    const otherBase = cart
+      .filter((line) => line.product_id === productId && line !== target)
+      .reduce((sum, line) => sum + line.quantity * line.unit_factor, 0);
+    const maxQuantity = Math.floor(
+      Math.max(0, Number(target.quantity_on_hand) - otherBase) /
+        target.unit_factor,
+    );
+    if (quantity > 0 && target.selling_unit_role === "single") {
+      const product = inventory.find((item) => item.product_id === productId);
+      if (product && !product.allow_break_pack_sale) {
+        const packFactor = saleUnits(product)
+          .filter((unit) => unit.unit_role === "pack")
+          .reduce(
+            (largest, unit) => Math.max(largest, unit.conversion_factor),
+            1,
+          );
+        const looseStock =
+          packFactor > 1
+            ? Number(target.quantity_on_hand) % packFactor
+            : Number(target.quantity_on_hand);
+        const otherSingles = cart
+          .filter(
+            (line) =>
+              line.product_id === productId &&
+              line !== target &&
+              line.selling_unit_role === "single",
+          )
+          .reduce((sum, line) => sum + line.quantity, 0);
+        if (Math.trunc(quantity) + otherSingles > looseStock) {
+          setSaleError(
+            `Only ${looseStock} loose ${product.base_unit_short} remain; this product does not allow breaking sealed packs.`,
+          );
+          return;
+        }
+      }
+    }
+    if (quantity > maxQuantity) {
+      setSaleError(
+        `Only ${maxQuantity} ${target.selling_unit_name} available for ${target.name}.`,
+      );
+      if (maxQuantity === 0) {
+        setCart((current) => current.filter((line) => line !== target));
+        return;
+      }
+    }
     setCart((current) => {
       if (!Number.isFinite(quantity) || quantity <= 0) {
-        return current.filter((line) => line.product_id !== productId);
+        return current.filter((line) => line !== target);
       }
       return current.map((line) =>
-        line.product_id === productId
+        line === target
           ? {
               ...line,
-              quantity: Math.min(
-                Math.round(quantity * 1000) / 1000,
-                Number(line.quantity_on_hand),
-              ),
+              quantity: Math.min(Math.trunc(quantity), maxQuantity),
             }
           : line,
       );
     });
+  }
+
+  function handleBarcodeSearch(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter") return;
+    const barcode = search.trim().toLocaleLowerCase();
+    if (!barcode) return;
+    const unitMatch = inventory
+      .flatMap((item) =>
+        item.selling_units.map((unit) => ({ item, unit })),
+      )
+      .find(({ unit }) => unit.barcode?.toLocaleLowerCase() === barcode);
+    if (unitMatch) {
+      addToCart(unitMatch.item, unitMatch.unit);
+      setSearch("");
+      return;
+    }
+    const productMatch = inventory.find((item) =>
+      item.product_barcodes.some(
+        (productBarcode) => productBarcode.toLocaleLowerCase() === barcode,
+      ),
+    );
+    if (productMatch) {
+      const units = saleUnits(productMatch);
+      if (units.length === 1) addToCart(productMatch, units[0]);
+      else setBarcodeSelection(productMatch);
+      setSearch("");
+    }
   }
 
   async function completeSale() {
@@ -617,7 +805,10 @@ export function SaleCheckout({
         currencyCode,
         lines: cart.map((line) => ({
           product_id: line.product_id,
-          quantity: line.quantity.toFixed(3),
+          ...(line.selling_unit_id
+            ? { selling_unit_id: line.selling_unit_id }
+            : {}),
+          quantity: String(line.quantity),
         })),
         payments,
       } satisfies SaleRequest);
@@ -665,13 +856,27 @@ export function SaleCheckout({
         setReloadCount((count) => count + 1);
         return;
       }
-      const { data, error } = await client.rpc("complete_sale", {
-        p_sale_id: request.id,
-        p_tenant_id: request.tenantId,
-        p_branch_id: request.branchId,
-        p_lines: request.lines,
-        p_payments: request.payments,
-      });
+      const unitAware = request.lines.every(
+        (line) => typeof line.selling_unit_id === "string",
+      );
+      const { data, error } = unitAware
+        ? await client.rpc("complete_sale_with_units", {
+            p_sale_id: request.id,
+            p_tenant_id: request.tenantId,
+            p_branch_id: request.branchId,
+            p_lines: request.lines,
+            p_payments: request.payments,
+          })
+        : await client.rpc("complete_sale", {
+            p_sale_id: request.id,
+            p_tenant_id: request.tenantId,
+            p_branch_id: request.branchId,
+            p_lines: request.lines.map(({ product_id, quantity }) => ({
+              product_id,
+              quantity,
+            })),
+            p_payments: request.payments,
+          });
       if (error) {
         if (error.code) {
           serverRejected = true;
@@ -761,7 +966,10 @@ export function SaleCheckout({
         branchId,
         lines: cart.map((line) => ({
           product_id: line.product_id,
-          quantity: line.quantity.toFixed(3),
+          ...(line.selling_unit_id
+            ? { selling_unit_id: line.selling_unit_id }
+            : {}),
+          quantity: String(line.quantity),
         })),
         msisdn: momoPhone,
       } satisfies MomoDraft);
@@ -994,14 +1202,15 @@ export function SaleCheckout({
           <h2>New {paymentMethod === "cash" ? "cash" : "Mobile Money"} sale</h2>
           <p>Prices and stock are rechecked in the server transaction.</p>
         </div>
-        <button
+        <Button
           className="catalog-refresh"
           disabled={!isOnline || submitting}
           onClick={() => setReloadCount((count) => count + 1)}
           type="button"
+          variant="outlined"
         >
           Refresh products
-        </button>
+        </Button>
       </div>
 
       {!isOnline && (
@@ -1018,9 +1227,7 @@ export function SaleCheckout({
       {saleError && <p className="auth-error" role="alert">{saleError}</p>}
       {saleMessage && <p className="auth-message" role="status">{saleMessage}</p>}
       {pendingMomoState === "loading" && (
-        <p className="auth-loading" role="status">
-          Checking for pending Mobile Money payments…
-        </p>
+        <LoadingSkeleton label="Checking for pending Mobile Money payments…" />
       )}
       {pendingMomoState === "error" && (
         <p className="auth-error" role="alert">
@@ -1043,30 +1250,55 @@ export function SaleCheckout({
               disabled={cartLocked || loadState !== "ready"}
               id="sale-product-search"
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={handleBarcodeSearch}
               placeholder="Scan barcode, enter SKU, or search by name"
               value={search}
             />
             <kbd>/</kbd>
           </div>
-          <div className="sale-stock-filters" role="group" aria-label="Filter products by stock">
-            {([
-              ["all", "All items", inventory.filter((item) => Number(item.quantity_on_hand) > 0).length],
-              ["low", "Low stock", inventory.filter((item) => Number(item.quantity_on_hand) > 0 && Number(item.quantity_on_hand) <= 5).length],
-              ["healthy", "Healthy stock", inventory.filter((item) => Number(item.quantity_on_hand) > 5).length],
-            ] as const).map(([value, label, count]) => (
-              <button
-                aria-pressed={stockFilter === value}
-                className={`sale-filter-chip ${stockFilter === value ? "sale-filter-chip-active" : ""}`}
-                key={value}
-                onClick={() => setStockFilter(value)}
-                type="button"
-              >
-                {label}<span>{count}</span>
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="sale-stock-filters"
+            label="Filter products by stock"
+            onChange={setStockFilter}
+            options={[
+              {
+                value: "all",
+                label: <>All items <Badge>{inventory.filter((item) => Number(item.quantity_on_hand) > 0).length}</Badge></>,
+              },
+              {
+                value: "low",
+                label: <>Low stock <Badge>{inventory.filter((item) => Number(item.quantity_on_hand) > 0 && Number(item.quantity_on_hand) <= 5).length}</Badge></>,
+              },
+              {
+                value: "healthy",
+                label: <>Healthy stock <Badge>{inventory.filter((item) => Number(item.quantity_on_hand) > 5).length}</Badge></>,
+              },
+            ]}
+            value={stockFilter}
+          />
+          {barcodeSelection && (
+            <div className="sale-unit-selector" role="group" aria-label={`Choose a selling unit for ${barcodeSelection.name}`}>
+              <strong>Choose a unit for {barcodeSelection.name}</strong>
+              {saleUnits(barcodeSelection).map((unit) => (
+                <Button
+                  key={unit.id || unit.unit_name}
+                  onClick={() => {
+                    addToCart(barcodeSelection, unit);
+                    setBarcodeSelection(null);
+                  }}
+                  type="button"
+                  variant="tonal"
+                >
+                  {unit.unit_name}
+                  {unit.unit_role === "pack"
+                    ? ` ×${unit.conversion_factor}`
+                    : ""} · {formatAmount(Number(unit.price), currencyCode)}
+                </Button>
+              ))}
+            </div>
+          )}
           {loadState === "loading" ? (
-            <div className="auth-loading" role="status">Loading branch products…</div>
+            <LoadingSkeleton label="Loading branch products…" />
           ) : loadState === "error" ? (
             <>
               <p className="auth-error" role="alert">{loadError}</p>
@@ -1096,22 +1328,30 @@ export function SaleCheckout({
                     <div className="sale-product-copy">
                       <strong>{item.name}</strong>
                       <small>SKU {item.sku}</small>
-                      <span className={`sale-stock-badge ${Number(item.quantity_on_hand) <= 5 ? "sale-stock-low" : ""}`}>
-                        {Number(item.quantity_on_hand) <= 5 ? "Low stock" : "In stock"} · {item.quantity_on_hand}
+                      <span className={`sale-stock-badge ${Number(item.quantity_on_hand) <= item.reorder_level_base ? "sale-stock-low" : ""}`}>
+                            {Number(item.quantity_on_hand) <= item.reorder_level_base ? "Low stock" : "In stock"} · {formatBaseStock(item)}
                       </span>
                     </div>
                   </div>
                   <div className="sale-product-action">
-                    <span>{formatAmount(Number(item.unit_price), currencyCode)}</span>
-                    <button
-                      aria-label={`Add ${item.name} to sale`}
-                      className="sale-add-button"
-                      disabled={cartLocked}
-                      onClick={() => addToCart(item)}
-                      type="button"
-                    >
-                      Add
-                    </button>
+                    <div className="sale-product-unit-actions">
+                      {saleUnits(item).map((unit) => (
+                        <Button
+                          aria-label={`Add ${item.name} ${unit.unit_name} to sale`}
+                          className="sale-add-button"
+                          disabled={cartLocked}
+                          key={unit.id || unit.unit_name}
+                          onClick={() => addToCart(item, unit)}
+                          type="button"
+                          variant="tonal"
+                        >
+                          {unit.unit_name}
+                          {unit.unit_role === "pack"
+                            ? ` ×${unit.conversion_factor}`
+                            : ""} · {formatAmount(Number(unit.price), currencyCode)}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                 </article>
               ))}
@@ -1135,17 +1375,36 @@ export function SaleCheckout({
             </div>
           ) : (
             <div className="sale-cart-lines">
-              {cart.map((line) => (
-                <div className="sale-cart-line" key={line.product_id}>
+              {cart.map((line) => {
+                const otherBase = cart
+                  .filter(
+                    (other) =>
+                      other.product_id === line.product_id && other !== line,
+                  )
+                  .reduce(
+                    (sum, other) => sum + other.quantity * other.unit_factor,
+                    0,
+                  );
+                const maxQuantity = Math.floor(
+                  Math.max(
+                    0,
+                    Number(line.quantity_on_hand) - otherBase,
+                  ) / line.unit_factor,
+                );
+                return (
+                <div className="sale-cart-line" key={`${line.product_id}:${line.selling_unit_id || "legacy-single"}`}>
                   <div className="sale-cart-item-copy">
                     <strong>{line.name}</strong>
                     <small>{formatAmount(Number(line.unit_price), currencyCode)} each</small>
+                    <span className={`sale-unit-chip ${line.selling_unit_role === "pack" ? "sale-unit-chip-pack" : ""}`}>
+                      {line.selling_unit_name}{line.selling_unit_role === "pack" ? ` ×${line.unit_factor}` : ""}
+                    </span>
                   </div>
                   <div className="sale-quantity-stepper">
                     <button
                       aria-label={`Decrease quantity for ${line.name}`}
                       disabled={cartLocked || line.quantity <= 1}
-                      onClick={() => updateQuantity(line.product_id, line.quantity - 1)}
+                      onClick={() => updateQuantity(line.product_id, line.selling_unit_id, line.quantity - 1)}
                       type="button"
                     >
                       <BootstrapIcon name="minus" size={12} />
@@ -1153,19 +1412,19 @@ export function SaleCheckout({
                     <input
                       aria-label={`Quantity for ${line.name}`}
                       disabled={cartLocked}
-                      max={Number(line.quantity_on_hand)}
-                      min="0.001"
+                      max={maxQuantity}
+                      min="1"
                       onChange={(event) =>
-                        updateQuantity(line.product_id, Number(event.target.value))
+                        updateQuantity(line.product_id, line.selling_unit_id, Number(event.target.value))
                       }
-                      step="0.001"
+                      step="1"
                       type="number"
                       value={line.quantity}
                     />
                     <button
                       aria-label={`Increase quantity for ${line.name}`}
-                      disabled={cartLocked || line.quantity >= Number(line.quantity_on_hand)}
-                      onClick={() => updateQuantity(line.product_id, line.quantity + 1)}
+                      disabled={cartLocked || line.quantity >= maxQuantity}
+                      onClick={() => updateQuantity(line.product_id, line.selling_unit_id, line.quantity + 1)}
                       type="button"
                     >
                       <BootstrapIcon name="plus" size={12} />
@@ -1178,7 +1437,7 @@ export function SaleCheckout({
                     disabled={cartLocked}
                     onClick={() =>
                       setCart((current) =>
-                        current.filter((entry) => entry.product_id !== line.product_id),
+                        current.filter((entry) => entry !== line),
                       )
                     }
                     type="button"
@@ -1186,7 +1445,8 @@ export function SaleCheckout({
                     <BootstrapIcon name="remove" size={13} />
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           <div className="sale-total-breakdown">
@@ -1395,8 +1655,7 @@ export function SaleCheckout({
                   <span>{formatAmount(payment.amount, receipt.currencyCode)}</span>
                 </div>
               ))}
-              <button
-                className="outline-button"
+              <Button
                 onClick={() => {
                   const printWindow = window.open("", "_blank", "width=420,height=700");
                   if (!printWindow) return;
@@ -1429,13 +1688,14 @@ export function SaleCheckout({
                   printWindow.document.close();
                 }}
                 type="button"
+                variant="outlined"
               >
                 Print / reprint receipt
-              </button>
+              </Button>
             </div>
           )}
-          <button
-            className="auth-button sale-complete-button"
+          <Button
+            className="sale-complete-button"
             disabled={!canSubmit}
             onClick={() =>
               void (paymentMethod === "cash"
@@ -1443,6 +1703,7 @@ export function SaleCheckout({
                 : startMomoPayment())
             }
             type="button"
+            variant="filled"
           >
             {submitting
               ? paymentMethod === "cash"
@@ -1455,7 +1716,7 @@ export function SaleCheckout({
                   : paymentMethod === "cash"
                     ? `Complete sale · ${formatAmount(total, currencyCode)}`
                     : `Request MoMo · ${formatAmount(total, currencyCode)}`}
-          </button>
+          </Button>
           <p className="sale-checkout-note">
             Cash, split-cash allocations, printable/reprintable receipts, and
             encrypted offline cash-sale sync are available. MTN Ghana Mobile

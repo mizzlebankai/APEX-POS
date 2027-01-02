@@ -3,7 +3,11 @@ export type OfflineSale = {
   tenantId: string;
   branchId: string;
   currencyCode: string;
-  lines: { product_id: string; quantity: string }[];
+  lines: {
+    product_id: string;
+    selling_unit_id?: string;
+    quantity: string;
+  }[];
   payments: { method: "cash"; amount: string }[];
   createdAt: string;
   attemptCount: number;
@@ -26,7 +30,11 @@ export class SaleOutbox {
     tenantId: string;
     branchId: string;
     currencyCode: string;
-    lines: { product_id: string; quantity: string }[];
+    lines: {
+      product_id: string;
+      selling_unit_id?: string;
+      quantity: string;
+    }[];
     payments: { method: "cash"; amount: string }[];
   }): Promise<OfflineSale>;
   markError(saleId: string, errorMessage: string): Promise<OfflineSale | null>;
